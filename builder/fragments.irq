@@ -1,0 +1,101 @@
+;;; blog/builder/index.irq — timeline/catalog fragments.
+;;;
+;;; The browser pages through `out/index/<rel>/index.N.html` (timeline) and
+;;; `catalog.N.html` (directory catalog); `index.count.txt` / `catalog.count.txt`
+;;; hold the page count.  Chunks are split at `max-index-size` bytes, mirroring
+;;; the reference builder's 1926-byte budget.
+
+(module blog:builder:fragments)
+
+(import std/fs)
+(import std/str)
+(import model)
+
+(define [(max-size) Int] 1926)
+
+(define [(sort-by-mtime [xs (Vec HookState)]) (Vec HookState)]
+  (let ((out (: (vec-new) (Vec HookState))))
+    (begin
+      (let loop ((i 0))
+        (if (>= i (vec-len xs))
+            (Unit)
+            (begin
+              (vec-push! out (vec-at xs i))
+              (let bubble ((j (- (vec-len out) 1)))
+                (if (and (> j 0)
+                         (< (. (vec-at out (- j 1)) mtime) (. (vec-at out j) mtime)))
+                    (let ((tmp (vec-at out (- j 1))))
+                      (begin
+                        (vec-set! out (- j 1) (vec-at out j))
+                        (vec-set! out j tmp)
+                        (bubble (- j 1))))
+                    (Unit)))
+              (loop (+ i 1)))))
+      out)))
+
+(define [(article-frag [s HookState]) String]
+  (str-concat "<article><span class=\"article-title\"><a href=\"/"
+    (str-concat (. s out)
+      (str-concat "\">"
+        (str-concat (html-escape (. s title))
+          (str-concat "</a></span>\n"
+            (str-concat
+              (if (= (str-len (. s description)) 0)
+                  ""
+                  (str-concat "<span class=\"article-description\">"
+                    (str-concat (html-escape (. s description)) "</span>")))
+              "</article>\n")))))))
+
+(define [(dir-frag [s HookState]) String]
+  (str-concat "<article><span class=\"article-title\"><a href=\"/"
+    (str-concat (. s out)
+      (str-concat "\">"
+        (str-concat (html-escape (. s title))
+          (str-concat "</a></span>\n"
+            (str-concat
+              (if (= (str-len (. s description)) 0)
+                  ""
+                  (str-concat "<span class=\"article-description\">"
+                    (str-concat (html-escape (. s description)) "</span>")))
+              "</article>\n")))))))
+
+;;; Write one paginated series.  `dir` already exists; `count` is the number
+;;; of pages already committed, so the final page (if any) is `count + 1`.
+(define [(chunk-path [dir String] [prefix String] [n Int]) String]
+  (str-concat dir (str-concat "/" (str-concat prefix
+    (str-concat "." (str-concat (int->str n) ".html"))))))
+
+(define [(write-series [dir String] [prefix String] [xs (Vec HookState)]
+                       [catalog Bool]) Unit]
+  (let ((sorted (sort-by-mtime xs)))
+    (let loop ((i 0) (cur (: (vec-new) (Vec String))) (size 0) (count 0))
+      (if (>= i (vec-len sorted))
+          (begin
+            (if (> (vec-len cur) 0)
+                (write-text! (chunk-path dir prefix (+ count 1)) (str-join cur ""))
+                (Unit))
+            (write-text! (str-concat dir (str-concat "/" (str-concat prefix ".count.txt")))
+                        (int->str (if (> (vec-len cur) 0) (+ count 1) count))))
+          (let ((frag (if catalog
+                          (dir-frag (vec-at sorted i))
+                          (article-frag (vec-at sorted i)))))
+            (if (and (> size 0) (> (+ size (str-len frag)) (max-size)))
+                (begin
+                  (write-text! (chunk-path dir prefix (+ count 1)) (str-join cur ""))
+                  (let ((next (: (vec-new) (Vec String))))
+                    (begin
+                      (vec-push! next frag)
+                      (loop (+ i 1) next (str-len frag) (+ count 1)))))
+                (begin
+                  (vec-push! cur frag)
+                  (loop (+ i 1) cur (+ size (str-len frag)) count))))))))
+
+(define #:pub [(write-index [out String] [rel String]
+                            [articles (Vec HookState)]
+                            [catalogs (Vec HookState)]) Unit]
+  (let ((dir (path-join out (path-join "index" rel))))
+    (begin
+      (mkdir-p dir)
+      (write-series dir "index" articles #f)
+      (write-series dir "catalog" catalogs #t)
+      (Unit))))

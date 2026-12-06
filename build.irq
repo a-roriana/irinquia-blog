@@ -1,0 +1,23 @@
+;;; blog/build.irq — the blog's `(project ...)` manifest.
+;;;
+;;; The builder executable is `cli.irq` over the `builder/` library; the
+;;; document DSL and Markdown renderer come from the sibling `doc/` repository
+;;; as `(dep doc #:path "../doc")`.  The improved build DSL reads
+;;; `../doc/build.irq` and expands that clause into `-M doc=../doc/src`, so
+;;; `(import doc:markdown)` / `(import doc:dsl)` resolve without any hard-coded
+;;; relative module path.
+;;;
+;;; Run from this directory (the paths are relative to it):
+;;;
+;;;   irq build.irq --build -o target/blog-manifest
+;;;   ./target/blog-manifest
+;;;   ./target/bin/blog -c -j 4
+
+(import std/build)
+
+(project "blog" #:version "0.1.0"
+  (dep doc #:path "../doc")
+  (lib builder #:root "builder" #:module-root "builder")
+  (exe blog #:root "cli.irq" #:deps (doc)
+                #:link-flags "-lpthread")
+  (step "default" (println "blog: builder linked")))

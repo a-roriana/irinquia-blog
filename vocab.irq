@@ -1,0 +1,52 @@
+;;; blog/vocab.irq — blog calculus words -> generic DSL primitives.
+;;;
+;;; Only the inside of ```irqmath fences is rewritten.  Markdown inline math
+;;; (`$...$`) in the prose is left untouched.
+
+(module blog:vocab)
+
+(import std/str)
+
+(define [(word [s String] [from String] [to String]) String]
+  (str-replace s from to))
+
+(define [(fence-open? [line String]) Bool]
+  (str-prefix? (str-trim line) "```irqmath"))
+
+(define [(fence-close? [line String]) Bool]
+  (str= (str-trim line) "```"))
+
+(define [(rw-line [line String]) String]
+  (let ((a (word line "$" "#")))
+    (let ((b (word a "discharged" "#{opname discharged}")))
+      (let ((c (word b "tyMod" "#{opname tyMod}")))
+        (let ((d (word c "error" "#{opname error}")))
+          (let ((e (word d "use" "#{opname use}")))
+            (let ((f (word e "#inl" "#{opname inl}")))
+              (let ((g (word f "#inr" "#{opname inr}")))
+                (let ((h (word g "#absurd" "#{opname absurd}")))
+                  (let ((i (word h "#fix" "#{opname fix}")))
+                    (let ((j (word i "#elam" "#{opname elam}")))
+                      (let ((k (word j "#elet" "#{opname elet}")))
+                        (word k "#eelim" "#{opname eelim}")))))))))))))
+
+
+(define #:pub [(rewrite [s String]) String]
+  (let ((lines (str-split s "\n"))
+        (out (: (vec-new) (Vec String))))
+    (let loop ((i 0) (in-fence #f))
+      (if (>= i (vec-len lines))
+          (str-join out "\n")
+          (let ((line (vec-at lines i)))
+            (if (and (not in-fence) (fence-open? line))
+                (begin
+                  (vec-push! out line)
+                  (vec-push! out "#(define (elam x e) {#{sym lambda} #x.#thin#e})")
+                  (vec-push! out "#(define (elet x e1 e2) {#{kw let}#med#x = #e1#med#{kw in}#med#e2})")
+                  (vec-push! out "#(define (eelim v x1 e1 x2 e2) {#{opname elim}#(paren {#v;#med#x1.#thin#e1;#med#x2.#thin#e2})})")
+                  (loop (+ i 1) #t))
+                (if (and in-fence (fence-close? line))
+                    (begin (vec-push! out line) (loop (+ i 1) #f))
+                    (begin
+                      (vec-push! out (if in-fence (rw-line line) line))
+                      (loop (+ i 1) in-fence)))))))))

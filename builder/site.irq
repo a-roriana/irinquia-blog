@@ -1,0 +1,421 @@
+;;; blog/builder/build.irq — the builder library and CLI driver.
+;;;
+;;; Layout: `blog/src/` is the source tree, `blog/out/` the site.  A directory
+;;; is processed by `build-dir`:
+;;;
+;;;   1. `index.irq` in that directory, if present, takes over (compiled and
+;;;      run with `<dir> <out> <state-file>`);
+;;;   2. otherwise every regular file becomes a parallel job (`markdown` or
+;;;      `asset`), executed by the program's `irq_parallel_worker` entry;
+;;;   3. subdirectories are built, then the `index` hook writes `index.html`
+;;;      (when missing) and the timeline/catalog fragments.
+;;;
+;;; Hooks return a `HookState`; workers persist it as `state.<i>` and the parent
+;;; collects them after joining.  Nothing is shared between workers.
+
+(module blog:builder:site)
+
+(import std/fs)
+(import std/str)
+(import std/par)
+(import hooks)
+(import hooks-default)
+(import model)
+(import page)
+
+(extern #:abi C
+  [(irq_system [command String]) Int]
+  [(irq_getenv [name String]) String])
+
+(define-type #:pub Config
+  (Config [src String] [out String] [jobs Int] [force Bool]
+          [index Bool] [clean Bool] [help Bool]))
+
+(define-type #:pub DirState
+  (DirState [articles (Vec HookState)] [catalogs (Vec HookState)]
+            [self HookState]))
+
+(define #:pub [(default-config) Config]
+  (Config "blog/src" "blog/out" 4 #f #f #f #f))
+
+(define [(sh [cmd String]) Int]
+  (manual-proof "irq_system runs cmd in a shell and returns its wait status"
+    (irq_system cmd)))
+
+(define [(env [name String]) String]
+  (manual-proof "irq_getenv returns an empty string for an unset variable"
+    (if (str= (irq_getenv name) "") "" (irq_getenv name))))
+
+(define #:pub [(usage) String]
+  (str-concat "usage: blog [options]\n"
+    (str-concat "  --src <dir>   source tree (default blog/src)\n"
+      (str-concat "  --out <dir>   output tree (default blog/out)\n"
+        (str-concat "  -j <n>        parallel workers (default 4)\n"
+          (str-concat "  -c, --clean   remove the output tree first\n"
+            (str-concat "  -f, --force   rebuild every file\n"
+              (str-concat "  -i, --index   force index pages/fragments\n"
+                "  -h, --help    this message\n"))))))))
+
+(define [(arg [i Int]) String]
+  (if (and (>= i 0) (< i (argc))) (argv i) ""))
+
+(define #:pub [(parse-args [i Int] [cfg Config]) Config]
+  (if (>= i (argc))
+      cfg
+      (let ((a (arg i)))
+        (cond
+          ((or (str= a "-h") (str= a "--help"))
+            (parse-args (+ i 1) (Config (. cfg src) (. cfg out) (. cfg jobs)
+                                        (. cfg force) (. cfg index) (. cfg clean) #t)))
+          ((str= a "--src")
+            (parse-args (+ i 2) (Config (arg (+ i 1)) (. cfg out) (. cfg jobs)
+                                        (. cfg force) (. cfg index) (. cfg clean) (. cfg help))))
+          ((str= a "--out")
+            (parse-args (+ i 2) (Config (. cfg src) (arg (+ i 1)) (. cfg jobs)
+                                        (. cfg force) (. cfg index) (. cfg clean) (. cfg help))))
+          ((str= a "-j")
+            (parse-args (+ i 2) (Config (. cfg src) (. cfg out) (str->int (arg (+ i 1)))
+                                        (. cfg force) (. cfg index) (. cfg clean) (. cfg help))))
+          ((or (str= a "-c") (str= a "--clean"))
+            (parse-args (+ i 1) (Config (. cfg src) (. cfg out) (. cfg jobs)
+                                        (. cfg force) (. cfg index) #t (. cfg help))))
+          ((or (str= a "-f") (str= a "--force"))
+            (parse-args (+ i 1) (Config (. cfg src) (. cfg out) (. cfg jobs)
+                                        #t (. cfg index) (. cfg clean) (. cfg help))))
+          ((or (str= a "-i") (str= a "--index"))
+            (parse-args (+ i 1) (Config (. cfg src) (. cfg out) (. cfg jobs)
+                                        (. cfg force) #t (. cfg clean) (. cfg help))))
+          (else
+            (begin
+              (eprint (str-concat "blog: unknown option " a))
+              (eprint "\n")
+              (parse-args (+ i 1) cfg)))))))
+
+;;; --- job helpers ----------------------------------------------------------
+
+(define [(safe [rel String]) String]
+  (if (= (str-len rel) 0)
+      "root"
+      (str-replace rel "/" "_")))
+
+(define [(job-dir [cfg Config] [rel String]) String]
+  (path-join (. cfg out)
+    (path-join ".irq-builder"
+      (str-concat "jobs-" (safe rel)))))
+
+(define [(write-config [dir String] [cfg Config]) Unit]
+  (let ((text (: (str-concat (. cfg src)
+                    (str-concat "\n"
+                      (str-concat (. cfg out)
+                        (str-concat "\n"
+                          (str-concat (if (. cfg force) "1" "0")
+                            (str-concat "\n"
+                              (if (. cfg index) "1" "0"))))))) String)))
+    (write-text! (path-join dir "config.txt") text)))
+
+(define [(read-lines [path String]) (Vec String)]
+  (str-split (read-text path) "\n"))
+
+(define [(is-index-file? [rel String]) Bool]
+  (let ((b (path-basename rel)))
+    (or (str= b "index.md") (str= b "index.irqdoc"))))
+
+(define [(has-entry? [entries (Vec String)] [name String]) Bool]
+  (let loop ((i 0))
+    (if (>= i (vec-len entries)) #f
+        (if (str= (vec-at entries i) name) #t (loop (+ i 1))))))
+
+(define [(md-shadowed? [entries (Vec String)] [name String]) Bool]
+  (if (and (str-suffix? name ".md") (>= (str-len name) 3))
+      (has-entry? entries
+        (str-concat (str-sub name 0 (- (str-len name) 3)) ".irqdoc"))
+      #f))
+
+;;; --- worker entry ---------------------------------------------------------
+
+;;; Called by the program's `irq_parallel_worker` under `default-hooks`.
+(define #:pub #:row ((Hook)) [(run-job [dir String] [i Int]) Int]
+  (begin
+  (let ((cfg (read-lines (path-join dir "config.txt")))
+        (job (read-lines (path-join dir (str-concat "job." (int->str i))))))
+    (if (or (< (vec-len cfg) 4) (< (vec-len job) 2))
+        1
+        (let ((src (: (vec-at cfg 0) String))
+              (out (: (vec-at cfg 1) String))
+              (force (: (str= (vec-at cfg 2) "1") Bool))
+              (index (: (str= (vec-at cfg 3) "1") Bool))
+              (kind (: (vec-at job 0) String))
+              (rel (: (vec-at job 1) String)))
+          (let ((ctx (HookCtx src out rel force index kind
+                              (vec-new) (vec-new) (empty-state))))
+            (begin
+              (let ((state (hook-run ctx)))
+                (write-text! (path-join dir (str-concat "state." (int->str i)))
+                            (state-to-text state)))
+              0)))))))
+
+;;; --- directory build ------------------------------------------------------
+
+(define [(read-state [path String]) HookState]
+  (if (path-exists? path)
+      (state-from-text (read-text path))
+      (empty-state)))
+
+(define [(own-index-state [states (Vec HookState)] [rel String]) HookState]
+  (let loop ((i 0))
+    (if (>= i (vec-len states))
+        (empty-state)
+        (let ((s (vec-at states i)))
+          (if (and (str= (. s kind) "article")
+                   (or (str= (path-basename (. s src)) "index.md")
+                       (str= (path-basename (. s src)) "index.irqdoc")))
+              s
+              (loop (+ i 1)))))))
+
+(define [(append-all [dst (Vec HookState)] [src (Vec HookState)]) Unit]
+  (let loop ((i 0))
+    (if (>= i (vec-len src))
+        (Unit)
+        (begin
+          (vec-push! dst (vec-at src i))
+          (loop (+ i 1))))))
+
+;;; Timeline entries only: real articles, never an `index.md` or an asset.
+(define [(append-articles [dst (Vec HookState)] [src (Vec HookState)]) Unit]
+  (let loop ((i 0))
+    (if (>= i (vec-len src))
+        (Unit)
+        (let ((s (vec-at src i)))
+          (begin
+            (if (and (str= (. s kind) "article")
+                     (not (str= (path-basename (. s src)) "index.md"))
+                     (not (str= (path-basename (. s src)) "index.irqdoc")))
+                (vec-push! dst s)
+                (Unit))
+            (loop (+ i 1)))))))
+
+(define [(append-all-dirs [dst (Vec HookState)] [src (Vec HookState)]) Unit]
+  (let loop ((i 0))
+    (if (>= i (vec-len src))
+        (Unit)
+        (begin
+          (vec-push! dst (vec-at src i))
+          (loop (+ i 1))))))
+
+(define [(build-empty) DirState]
+  (DirState (vec-new) (vec-new) (empty-state)))
+
+(define #:pub #:row ((Hook)) [(build-dir [cfg Config] [rel String]) DirState]
+  (let ((dir (path-join (. cfg src) rel)))
+    (if (not (dir? dir))
+        (build-empty)
+        (let ((custom (path-join dir "index.irq")))
+          (if (path-exists? custom)
+              (build-custom cfg rel custom)
+              (build-normal cfg rel dir))))))
+
+(define #:pub #:row ((Hook)) [(build-normal [cfg Config] [rel String] [dir String]) DirState]
+  (let ((entries (list-dir dir))
+        (jdir (job-dir cfg rel))
+        (own (: (vec-new) (Vec HookState))))
+    (begin
+      (remove-rf jdir)
+      (mkdir-p jdir)
+      (write-config jdir cfg)
+      (let ((n (: (write-jobs cfg rel dir entries jdir) Int)))
+        (begin
+          (let ((failed (: (par-for n (. cfg jobs) jdir) Int)))
+            (if (> failed 0)
+                (report-failures jdir n failed)
+                (Unit)))
+          (let loop ((i 0))
+            (if (>= i n)
+                (Unit)
+                (begin
+                  (vec-push! own (read-state (path-join jdir (str-concat "state." (int->str i)))))
+                  (loop (+ i 1)))))
+          (remove-rf jdir)
+          (finish-dir cfg rel dir own))))))
+
+;;; Write `job.<i>` for every regular file and return the job count.
+(define [(write-jobs [cfg Config] [rel String] [dir String]
+                     [entries (Vec String)] [jdir String]) Int]
+  (let loop ((i 0) (n 0))
+    (if (>= i (vec-len entries))
+        n
+        (let ((name (vec-at entries i))
+              (full (path-join dir (vec-at entries i))))
+          (if (not (file? full))
+              (loop (+ i 1) n)
+              (if (str= name "index.irq")
+                  (loop (+ i 1) n)
+                  (if (md-shadowed? entries name)
+                      (begin
+                        (eprint (str-concat "blog: warning: both "
+                                 (str-concat (str-sub name 0 (- (str-len name) 3))
+                                   (str-concat ".irqdoc and "
+                                     (str-concat name
+                                       (str-concat " exist; using "
+                                         (str-concat (str-sub name 0 (- (str-len name) 3)) ".irqdoc\n")))))))
+                        (loop (+ i 1) n))
+                  (let ((child-rel (if (= (str-len rel) 0) name (path-join rel name)))
+                        (kind (if (str-suffix? name ".irqdoc") "irqdoc"
+                                  (if (str-suffix? name ".md") "markdown" "asset"))))
+                    (begin
+                      (write-text! (path-join jdir (str-concat "job." (int->str n)))
+                                  (str-concat kind (str-concat "\n" child-rel)))
+                      (loop (+ i 1) (+ n 1)))))))))))
+
+(define [(report-failures [jdir String] [n Int] [failed Int]) Unit]
+  (begin
+    (eprint (str-concat "blog: " (str-concat (int->str failed) " hook(s) failed\n")))
+    (let loop ((i 0))
+      (if (>= i n)
+          (Unit)
+          (let ((err (path-join jdir (str-concat "error." (int->str i)))))
+            (if (path-exists? err)
+                (begin (eprint (read-text err)) (eprint "\n"))
+                (Unit))
+            (loop (+ i 1)))))
+    (exit 1)))
+
+;;; After the directory's own files are done: recurse, then run the index hook.
+(define #:row ((Hook)) [(finish-dir [cfg Config] [rel String] [dir String]
+                     [own (Vec HookState)]) DirState]
+  (let ((entries (list-dir dir))
+        (articles (: (vec-new) (Vec HookState)))
+        (catalogs (: (vec-new) (Vec HookState))))
+    (begin
+      (append-articles articles own)
+      (let loop ((i 0))
+        (if (>= i (vec-len entries))
+            (Unit)
+            (let ((full (path-join dir (vec-at entries i))))
+              (if (dir? full)
+                  (let ((sub (build-dir cfg (if (= (str-len rel) 0)
+                                                (vec-at entries i)
+                                                (path-join rel (vec-at entries i))))))
+                    (begin
+                      (append-all articles (. sub articles))
+                      (vec-push! catalogs (. sub self))
+                      (append-all-dirs catalogs (. sub catalogs))
+                      (loop (+ i 1))))
+                  (loop (+ i 1))))))
+      (let ((st (hook-run (HookCtx (. cfg src) (. cfg out) rel
+                                   (. cfg force) (. cfg index) "index"
+                                   articles catalogs
+                                   (own-index-state own rel)))))
+        (DirState articles catalogs st)))))
+
+;;; --- custom `index.irq` ---------------------------------------------------
+
+(define [(qarg [s String]) String]
+  (str-concat "\"" (str-concat s "\"")))
+
+(define [(qjoin [xs (Vec String)]) String]
+  (if (= (vec-len xs) 0)
+      ""
+      (let ((out (: (vec-new) (Vec String))))
+        (begin
+          (let loop ((i 0))
+            (if (>= i (vec-len xs))
+                (Unit)
+                (begin
+                  (vec-push! out (qarg (vec-at xs i)))
+                  (loop (+ i 1)))))
+          (str-join out " ")))))
+
+(define #:pub [(dirstate-to-text [d DirState]) String]
+  (let ((out (: (vec-new) (Vec String))))
+    (begin
+      (vec-push! out "A")
+      (vec-push! out (int->str (vec-len (. d articles))))
+      (let loop ((i 0))
+        (if (>= i (vec-len (. d articles))) (Unit)
+            (begin (vec-push! out (state-to-text (vec-at (. d articles) i))) (loop (+ i 1)))))
+      (vec-push! out "C")
+      (vec-push! out (int->str (vec-len (. d catalogs))))
+      (let loop ((i 0))
+        (if (>= i (vec-len (. d catalogs))) (Unit)
+            (begin (vec-push! out (state-to-text (vec-at (. d catalogs) i))) (loop (+ i 1)))))
+      (vec-push! out "S")
+      (vec-push! out (state-to-text (. d self)))
+      (str-join out "\n"))))
+
+(define #:pub [(dirstate-from-text [t String]) DirState]
+  (let ((ls (str-split t "\n")))
+    (if (< (vec-len ls) 3)
+        (DirState (vec-new) (vec-new) (empty-state))
+        (let ((na (str->int (vec-at ls 1)))
+              (arts (: (vec-new) (Vec HookState))))
+          (begin
+            (let loop ((i 0))
+              (if (>= i na) (Unit)
+                  (begin (vec-push! arts (state-from-text (vec-at ls (+ 2 i)))) (loop (+ i 1)))))
+            (let ((ci (+ 2 na))
+                  (nc (str->int (vec-at ls (+ 3 na))))
+                  (cats (: (vec-new) (Vec HookState))))
+              (begin
+                (let loop ((i 0))
+                  (if (>= i nc) (Unit)
+                      (begin (vec-push! cats (state-from-text (vec-at ls (+ ci 2 i)))) (loop (+ i 1)))))
+                (DirState arts cats (state-from-text (vec-at ls (+ ci 1 nc)))))))))))
+
+(define [(doc-dir) String]
+  (let ((e (: (env "IRQ_DOC_DIR") String)))
+    (if (= (str-len e) 0) "doc/src" e)))
+
+(define [(builder-dir [script String]) String]
+  (path-join (path-dirname (path-dirname script)) "builder"))
+
+(define [(build-custom [cfg Config] [rel String] [script String]) DirState]
+  (let ((work (path-join (. cfg out) (path-join ".irq-builder" (str-concat "ext-" (safe rel)))))
+        (bin (path-join (path-join (. cfg out) (path-join ".irq-builder" (str-concat "ext-" (safe rel)))) "hook.bin"))
+        (statefile (path-join work "hook.state"))
+        (src-dir (path-join (. cfg src) rel))
+        (out-dir (path-join (. cfg out) rel))
+        (irq (: (if (= (str-len (env "IRQ")) 0) "irq" (env "IRQ")) String)))
+    (begin
+      (mkdir-p work)
+      (let ((cmd (str-concat "IRQ_LD_EXTRA='-lpthread' "
+                    (str-concat irq
+                      (str-concat " " (str-concat (qarg script)
+                        (str-concat " --build -o " (str-concat (qarg bin)
+                          (str-concat " -M doc=" (str-concat (doc-dir)
+                            (str-concat " -M builder=" (builder-dir script))))))))))))
+        (if (= (sh cmd) 0)
+            (let ((args (: (vec-new) (Vec String))))
+              (begin
+                (vec-push! args src-dir)
+                (vec-push! args out-dir)
+                (vec-push! args statefile)
+                (vec-push! args (int->str (. cfg jobs)))
+                (vec-push! args (if (. cfg force) "1" "0"))
+                (vec-push! args (if (. cfg index) "1" "0"))
+                (vec-push! args rel)
+                (let ((cmd2 (str-concat (qarg bin) (str-concat " " (qjoin args)))))
+                  (if (= (sh cmd2) 0)
+                      (let ((state (if (path-exists? statefile) (read-text statefile) "")))
+                        (begin
+                          (remove-rf work)
+                          (dirstate-from-text state)))
+                      (begin (eprint "blog: index.irq failed\n") (exit 1))))))
+            (begin
+              (eprint "blog: cannot compile index.irq\n")
+              (exit 1)))))))
+
+(define #:pub [(write-timestamps [out String] [articles (Vec HookState)]) Unit]
+  (let ((parts (: (vec-new) (Vec String))))
+    (begin
+      (let loop ((i 0))
+        (if (>= i (vec-len articles))
+            (Unit)
+            (let ((s (vec-at articles i)))
+              (begin
+                (vec-push! parts (int->str (. s mtime)))
+                (vec-push! parts "\t")
+                (vec-push! parts (. s src))
+                (vec-push! parts "\n")
+                (loop (+ i 1))))))
+      (write-text! (path-join out "timestamp.txt") (str-join parts "")))))
+

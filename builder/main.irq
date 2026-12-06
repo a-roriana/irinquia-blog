@@ -1,0 +1,26 @@
+;;; blog/builder/main.irq — the default CLI entry over `builder/build`.
+
+(module blog:builder:main)
+
+(import std/fs)
+(import site)
+(import page)
+(import hooks-default)
+(import model)
+
+(define #:pub [(blog-main) Int]
+  (let ((cfg (parse-args 1 (default-config))))
+    (begin
+      (if (. cfg help) (begin (println (usage)) (exit 0)) (Unit))
+      (if (. cfg clean) (begin (remove-rf (. cfg out)) (Unit)) (Unit))
+      (mkdir-p (. cfg out))
+      (write-text! (path-join (. cfg out) "404.html") (render-404))
+      (let ((root (with-alg (default-hooks) (build-dir cfg ""))))
+        (begin
+          (write-timestamps (. cfg out) (. root articles))
+          (println "blog: built")
+          (println (str-concat "  src: " (. cfg src)))
+          (println (str-concat "  out: " (. cfg out)))
+          (println (str-concat "  articles: " (int->str (vec-len (. root articles)))))
+          (println (str-concat "  catalogs: " (int->str (vec-len (. root catalogs)))))
+          0)))))

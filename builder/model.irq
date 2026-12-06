@@ -1,0 +1,58 @@
+;;; blog/builder/model.irq — shared build data: hook contexts and states.
+;;;
+;;; Kept dependency-free (only `std:str`) so `hooks`, `index` and `build` can
+;;; all import it without a module cycle.
+
+(module blog:builder:model)
+
+(import std/str)
+
+(define-type #:pub HookState
+  (HookState [kind String] [src String] [out String] [title String]
+             [author String] [keywords String] [description String]
+             [meta String] [mtime Int]))
+
+(define-type #:pub HookCtx
+  (HookCtx [src String] [out String] [rel String] [force Bool] [index Bool]
+           [kind String]
+           [articles (Vec HookState)]
+           [catalogs (Vec HookState)]
+           [index-state HookState]))
+
+(define #:pub [(empty-state) HookState]
+  (HookState "" "" "" "" "" "" "" "" 0))
+
+;;; One state per job: fields are tab-separated with `\`, `\t` and `\n`
+;;; escaped, so descriptions with odd punctuation survive the round trip.
+(define [(esc [s String]) String]
+  (let ((a (str-replace s "\\" "\\\\")))
+    (let ((b (str-replace a "\t" "\\t")))
+      (str-replace b "\n" "\\n"))))
+
+(define [(unesc [s String]) String]
+  (let ((a (str-replace s "\\n" "\n")))
+    (let ((b (str-replace a "\\t" "\t")))
+      (str-replace b "\\\\" "\\"))))
+
+(define #:pub [(state-to-text [s HookState]) String]
+  (let ((parts (: (vec-new) (Vec String))))
+    (begin
+      (vec-push! parts (esc (. s kind)))
+      (vec-push! parts (esc (. s src)))
+      (vec-push! parts (esc (. s out)))
+      (vec-push! parts (esc (. s title)))
+      (vec-push! parts (esc (. s author)))
+      (vec-push! parts (esc (. s keywords)))
+      (vec-push! parts (esc (. s description)))
+      (vec-push! parts (esc (. s meta)))
+      (vec-push! parts (int->str (. s mtime)))
+      (str-join parts "\t"))))
+
+(define #:pub [(state-from-text [t String]) HookState]
+  (let ((p (str-split (str-trim t) "\t")))
+    (if (< (vec-len p) 9)
+        (empty-state)
+        (HookState (unesc (vec-at p 0)) (unesc (vec-at p 1)) (unesc (vec-at p 2))
+                   (unesc (vec-at p 3)) (unesc (vec-at p 4)) (unesc (vec-at p 5))
+                   (unesc (vec-at p 6)) (unesc (vec-at p 7))
+                   (str->int (vec-at p 8))))))

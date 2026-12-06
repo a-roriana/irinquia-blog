@@ -1,0 +1,14 @@
+;;; blog/builder/markdown.irq — thin re-export of `doc:markdown`.
+;;;
+;;; The renderer itself lives in the independent `doc/` repository; the blog
+;;; only keeps this module as a compatibility shim.  `hooks.irq` imports
+;;; `doc:markdown` directly because this compiler does not re-export imported
+;;; record types through a wrapper module (field projections need the defining
+;;; module's type in scope).
+
+(module blog:builder:markdown)
+
+(import doc:markdown #:as docmd)
+
+(define #:pub [(md-render [src String]) docmd:MdResult]
+  (docmd:md-render src))

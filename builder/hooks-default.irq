@@ -1,0 +1,9 @@
+;;; blog/builder/hooks-default.irq — the generic Hook algebra.
+
+(module blog:builder:hooks-default)
+
+(import hooks)
+(import model)
+
+(define-alg #:pub (Hook) #:as default-hooks
+  (define [(hook-run [ctx HookCtx]) HookState] (dispatch-hook ctx)))

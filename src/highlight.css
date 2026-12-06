@@ -1,0 +1,76 @@
+/* Syntax highlighting for fenced code blocks.
+ * Class names follow pandoc/skylighting (`.kw`, `.st`, `.co`, ...); index.js
+ * tokenizes Lisp-family blocks into them.  Colours are drawn from the
+ * parchment/sakura palette in style.css and follow the light/dark theme. */
+
+:root {
+  --hl-kw: #a8416f;      /* special forms */
+  --hl-fu: #2f6d9a;      /* call heads */
+  --hl-dt: #8a5a1e;      /* types */
+  --hl-st: #4d7f3f;      /* strings */
+  --hl-num: #b0562a;     /* numbers */
+  --hl-co: #a39383;      /* comments */
+  --hl-at: #7a5fa8;      /* #:keywords */
+  --hl-cn: #c0492f;      /* #t #f */
+  --hl-op: #a5978a;      /* misc punctuation */
+  --hl-er: #cf2e2e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --hl-kw: #f0a9c4;
+    --hl-fu: #8fc3ea;
+    --hl-dt: #e2bd72;
+    --hl-st: #a6d38f;
+    --hl-num: #f0a77c;
+    --hl-co: #86786d;
+    --hl-at: #c3b0ee;
+    --hl-cn: #f08a74;
+    --hl-op: #8a7d72;
+    --hl-er: #ff7b7b;
+  }
+}
+
+:root[data-theme="dark"] {
+  --hl-kw: #f0a9c4;
+  --hl-fu: #8fc3ea;
+  --hl-dt: #e2bd72;
+  --hl-st: #a6d38f;
+  --hl-num: #f0a77c;
+  --hl-co: #86786d;
+  --hl-at: #c3b0ee;
+  --hl-cn: #f08a74;
+  --hl-op: #8a7d72;
+  --hl-er: #ff7b7b;
+}
+
+code.sourceCode .kw { color: var(--hl-kw); font-weight: 600; }  /* Keyword */
+code.sourceCode .cf { color: var(--hl-kw); font-weight: 600; }  /* ControlFlow */
+code.sourceCode .fu { color: var(--hl-fu); }                    /* Function */
+code.sourceCode .dt { color: var(--hl-dt); }                    /* DataType */
+code.sourceCode .st,
+code.sourceCode .ch,
+code.sourceCode .vs,
+code.sourceCode .ss { color: var(--hl-st); }                    /* Strings */
+code.sourceCode .dv,
+code.sourceCode .bn,
+code.sourceCode .fl { color: var(--hl-num); }                   /* Numbers */
+code.sourceCode .co { color: var(--hl-co); font-style: italic; } /* Comment */
+code.sourceCode .do,
+code.sourceCode .in,
+code.sourceCode .wa,
+code.sourceCode .an { color: var(--hl-co); font-style: italic; }
+code.sourceCode .at { color: var(--hl-at); }                    /* Attribute */
+code.sourceCode .cn { color: var(--hl-cn); }                    /* Constant */
+code.sourceCode .op,
+code.sourceCode .ot { color: var(--hl-op); }                    /* Operator / Other */
+code.sourceCode .bu,
+code.sourceCode .im,
+code.sourceCode .pp { color: var(--hl-kw); }                    /* BuiltIn / Import */
+code.sourceCode .va,
+code.sourceCode .sc { color: inherit; }
+code.sourceCode .al,
+code.sourceCode .er { color: var(--hl-er); font-weight: 700; }  /* Alert / Error */
+
+/* the Lisp tokenizer dims plain brackets so the forms stand out */
+code.sourceCode .pn { color: var(--hl-op); }

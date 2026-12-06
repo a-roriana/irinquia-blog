@@ -1,0 +1,16 @@
+;;; blog/cli.irq — the thin CLI/worker entry over `builder/site`.
+;;;
+;;; `irq_parallel_worker` is the link-time task body consumed by the runtime's
+;;; pthread pool (`std/par`); it installs the default hook algebra once per
+;;; worker thread and runs the job named by the parent.
+
+(import builder/main)
+(import builder/site)
+(import builder/hooks-default)
+
+(define #:abi C [(irq_parallel_worker [ctx String] [i Int]) Int]
+  (with-alg (default-hooks)
+    (run-job ctx i)))
+
+(define [(main) Int]
+  (blog-main))

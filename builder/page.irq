@@ -1,0 +1,176 @@
+;;; blog/builder/page.irq — the REPL-styled HTML shell.
+;;;
+;;; `render-page` is the article/index chrome; `render-404` is the standalone
+;;; not-found page.  Both are pure string assembly: the visual style lives in
+;;; `blog/src/style.css` / `highlight.css`, and the only script is the vanilla
+;;; `blog/src/index.js` (KaTeX rendering + timeline/catalog paging).
+
+(module blog:builder:page)
+
+(import std/str)
+
+(define-type #:pub Page
+  (Page [title String] [author String] [keywords String] [description String]
+        [toc String] [body String] [index Bool] [rel String]))
+
+(define #:pub [(site-name) String] "Irinquia")
+
+(define [(meta-line [name String] [value String]) String]
+  (if (= (str-len value) 0)
+      ""
+      (str-concat "<span class=\"meta-info\" name=\""
+        (str-concat name
+          (str-concat "\">" (str-concat value "</span>"))))))
+
+(define [(meta-block [p Page]) String]
+  (let ((out (: (vec-new) (Vec String))))
+    (begin
+      (vec-push! out (meta-line "author" (. p author)))
+      (vec-push! out (meta-line "keywords" (. p keywords)))
+      (vec-push! out (meta-line "description" (. p description)))
+      (str-join out ""))))
+
+(define [(path-block [rel String]) String]
+  (if (= (str-len rel) 0)
+      ""
+      (let ((parts (str-split rel "/"))
+            (out (: (vec-new) (Vec String))))
+        (begin
+          (vec-push! out "<pre><code class=\"repl-frame\">path</code></pre>\n")
+          (vec-push! out "<div class=\"replized-content outputized-content\">\n")
+          (vec-push! out "<span class=\"repl-quote\">(</span><span id=\"path-components\">path ")
+          (vec-push! out "<a href=\"/index.html\">(Top)</a>")
+          (let loop ((i 0) (prefix (: "/" String)))
+            (if (>= i (vec-len parts))
+                (Unit)
+                (let ((part (vec-at parts i)))
+                  (if (= (str-len part) 0)
+                      (loop (+ i 1) prefix)
+                      (begin
+                        (vec-push! out " / <a href=\"")
+                        (vec-push! out (str-concat prefix
+                                          (str-concat part "/index.html")))
+                        (vec-push! out "\">")
+                        (vec-push! out (html-escape part))
+                        (vec-push! out "</a>")
+                        (loop (+ i 1) (str-concat prefix (str-concat part "/"))))))))
+          (vec-push! out "</span><span class=\"repl-quote\">)</span>\n")
+          (vec-push! out "</div>\n")
+          (str-join out "")))))
+
+(define [(index-widgets) String]
+  (let ((out (: (vec-new) (Vec String))))
+    (begin
+      (vec-push! out "<pre><code class=\"repl-frame\">(define posts (choose))</code></pre>\n")
+      (vec-push! out "<div class=\"replized-content outputized-content repl-choice\">\n")
+      (vec-push! out "<span class=\"repl-quote\">'(</span><button type=\"button\" class=\"page-control\" id=\"control-set-to-index\" onclick=\"set_index_type('index')\">timeline</button>\n")
+      (vec-push! out "<button type=\"button\" class=\"page-control\" id=\"control-set-to-catalog\" onclick=\"set_index_type('catalog')\">catalog</button><span class=\"repl-quote\">)</span>\n")
+      (vec-push! out "</div>\n")
+      (vec-push! out "<pre><code class=\"repl-frame\">posts</code></pre>\n")
+      (vec-push! out "<div id=\"index-content\" class=\"replized-content\"></div>\n")
+      (vec-push! out "<pre><code class=\"repl-frame\">page</code></pre>\n")
+      (vec-push! out "<div class=\"replized-content outputized-content\">\n")
+      (vec-push! out "<span class=\"repl-quote\">'(</span><button type=\"button\" class=\"page-control\" onclick=\"previndex()\">prev</button> &nbsp;\n")
+      (vec-push! out "<button type=\"button\" class=\"page-control\" onclick=\"nextindex()\">next</button><span class=\"repl-quote\">)</span> &nbsp;\n")
+      (vec-push! out "<span class=\"repl-quote\">'(</span><span id=\"temp-index-hint\"></span><span class=\"repl-quote\">)</span>\n")
+      (vec-push! out "</div>\n")
+      (vec-push! out "<pre><code class=\"repl-frame\">links</code></pre>\n")
+      (vec-push! out "<div class=\"replized-content quoted-content\"><a href=\"/calc.html\">演算</a> · <a href=\"/lang/index.html\">语言</a></div>\n")
+      (str-join out ""))))
+
+(define [(head-html [p Page]) String]
+  (let ((out (: (vec-new) (Vec String))))
+    (begin
+      (vec-push! out "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n")
+      (vec-push! out "<meta charset=\"utf-8\">\n")
+      (vec-push! out "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+      (if (= (str-len (. p author)) 0)
+          (Unit)
+          (begin
+            (vec-push! out "<meta name=\"author\" content=\"")
+            (vec-push! out (html-escape (. p author)))
+            (vec-push! out "\">\n")))
+      (if (= (str-len (. p keywords) ) 0)
+          (Unit)
+          (begin
+            (vec-push! out "<meta name=\"keywords\" content=\"")
+            (vec-push! out (html-escape (. p keywords)))
+            (vec-push! out "\">\n")))
+      (if (= (str-len (. p description)) 0)
+          (Unit)
+          (begin
+            (vec-push! out "<meta name=\"description\" content=\"")
+            (vec-push! out (html-escape (. p description)))
+            (vec-push! out "\">\n")))
+      (vec-push! out "<title>")
+      (vec-push! out (html-escape (. p title)))
+      (vec-push! out " - ")
+      (vec-push! out (site-name))
+      (vec-push! out "</title>\n")
+      (vec-push! out "<link rel=\"stylesheet\" href=\"/style.css\">\n")
+      (vec-push! out "<link rel=\"stylesheet\" href=\"/highlight.css\">\n")
+      (vec-push! out "<link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css\">\n")
+      (vec-push! out "<script defer src=\"https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js\"></script>\n")
+      (vec-push! out "<script defer src=\"/index.js\"></script>\n")
+      (vec-push! out "</head>\n<body>\n")
+      (str-join out ""))))
+
+(define [(footer) String]
+  (str-concat "<footer>\n<span>\n"
+    (str-concat "<a href=\"/index.html\">主页</a>\n"
+      (str-concat "<a href=\"/lang/index.html\">语言</a>\n"
+        (str-concat "<a href=\"/calc.html\">演算</a>\n"
+          (str-concat "</span>\n"
+            (str-concat "<span style=\"margin-left: auto;\">Powered by irinquia and magic :)</span>\n"
+              "</footer>\n")))))))
+
+(define #:pub [(render-page [p Page]) String]
+  (let ((out (: (vec-new) (Vec String))))
+    (begin
+      (vec-push! out (head-html p))
+      (vec-push! out "<header><h1>")
+      (vec-push! out (html-escape (. p title)))
+      (vec-push! out "</h1></header>\n")
+      (vec-push! out "<pre><code class=\"repl-frame\">meta-info</code></pre>\n")
+      (vec-push! out "<div class=\"replized-content quoted-content\">")
+      (vec-push! out (meta-block p))
+      (vec-push! out "</div>\n")
+      (vec-push! out "<pre><code class=\"repl-frame\">table-of-contents</code></pre>\n")
+      (vec-push! out "<div id=\"table-of-contents\" class=\"replized-content\">")
+      (vec-push! out (. p toc))
+      (vec-push! out "</div>\n")
+      (vec-push! out "<pre><code class=\"repl-frame\">content</code></pre>\n")
+      (vec-push! out "<main>\n")
+      (vec-push! out (. p body))
+      (vec-push! out "\n</main>\n")
+      (if (. p index)
+          (begin
+            (vec-push! out (index-widgets))
+            (vec-push! out (path-block (. p rel))))
+          (Unit))
+      (vec-push! out (footer))
+      (vec-push! out "</body>\n</html>\n")
+      (str-join out ""))))
+
+(define #:pub [(render-404) String]
+  (let ((out (: (vec-new) (Vec String))))
+    (begin
+      (vec-push! out "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n")
+      (vec-push! out "<meta charset=\"utf-8\">\n")
+      (vec-push! out "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+      (vec-push! out "<title>404 - ")
+      (vec-push! out (site-name))
+      (vec-push! out "</title>\n")
+      (vec-push! out "<link rel=\"stylesheet\" href=\"/style.css\">\n")
+      (vec-push! out "<link rel=\"stylesheet\" href=\"/highlight.css\">\n")
+      (vec-push! out "<script defer src=\"/index.js\"></script>\n")
+      (vec-push! out "</head>\n<body>\n")
+      (vec-push! out "<header><h1>似乎到了洞的底端呢...</h1></header>\n")
+      (vec-push! out "<pre><code class=\"repl-frame\">information</code></pre>\n")
+      (vec-push! out "<div class=\"replized-content outputized-content repl-text\">The requested URL was not found on this server...</div>\n")
+      (vec-push! out "<p>页面不存在，或者它已经被搬走了。</p>\n")
+      (vec-push! out "<pre><code class=\"repl-frame\">links</code></pre>\n")
+      (vec-push! out "<div class=\"replized-content quoted-content\"><a href=\"/index.html\">回洞口看看</a></div>\n")
+      (vec-push! out "<footer><span><a href=\"/index.html\">主页</a></span><span style=\"margin-left:auto;\">Powered by irinquia</span></footer>\n")
+      (vec-push! out "</body>\n</html>\n")
+      (str-join out ""))))

@@ -1,0 +1,168 @@
+;;; blog/builder/hooks.irq — the hook capability and its default algebra.
+;;;
+;;; Every file/directory action is a passive method on `Hook`, so one static
+;;; algebra (`default-hooks`) drives the whole build and an alternative algebra
+;;; can replace it.  Hooks are pure with respect to shared state: each one reads
+;;; its own source and writes its own output, which is what makes the parallel
+;;; worker in `build.irq` safe.
+
+(module blog:builder:hooks)
+
+(import std/fs)
+(import std/str)
+(import doc:markdown)
+(import ../vocab)
+(import page)
+(import fragments)
+(import model)
+
+(define-sig #:pub Hook
+  [(hook-run [ctx HookCtx]) HookState])
+
+(define #:pub [(need-rebuild? [src String] [out String] [force Bool]) Bool]
+  (if force
+      #t
+      (if (not (path-exists? out))
+          #t
+          (> (file-mtime src) (file-mtime out)))))
+
+(define [(dir-rel [rel String]) String]
+  (let ((d (path-dirname rel)))
+    (if (str= d ".") "" d)))
+
+(define [(default-title [rel String]) String]
+  (if (str= (path-basename rel) "index.md")
+      (let ((d (dir-rel rel)))
+        (if (= (str-len d) 0) "首页" (path-basename d)))
+      "无题"))
+
+;;; --- markdown -------------------------------------------------------------
+
+(define [(page-title [src String] [rel String]) String]
+  (let ((r (md-render src)))
+    (if (and (. (. r meta) has-title)
+             (not (= (str-len (. (. r meta) title)) 0)))
+        (. (. r meta) title)
+        (default-title rel))))
+
+(define [(md-html [src String]) String]
+  (let ((r (md-render src))) (. r html)))
+
+(define [(md-toc [src String]) String]
+  (let ((r (md-render src))) (. r toc)))
+
+(define [(md-author [src String]) String]
+  (let ((r (md-render src))) (. (. r meta) author)))
+
+(define [(md-keywords [src String]) String]
+  (let ((r (md-render src))) (. (. r meta) keywords)))
+
+(define [(md-description [src String]) String]
+  (let ((r (md-render src))) (. (. r meta) description)))
+
+(define #:pub [(markdown-hook-render [ctx HookCtx] [src-text String]) HookState]
+  (let ((src-path (path-join (. ctx src) (. ctx rel)))
+        (out-rel (path-replace-ext (. ctx rel) ".html"))
+        (out-path (path-join (. ctx out) (path-replace-ext (. ctx rel) ".html")))
+        (is-index (or (str= (path-basename (. ctx rel)) "index.md")
+                      (str= (path-basename (. ctx rel)) "index.irqdoc"))))
+    (begin
+      (if (need-rebuild? src-path out-path (. ctx force))
+          (begin
+            (mkdir-p (path-dirname out-path))
+            (write-text! out-path
+              (render-page
+                (Page (page-title src-text (. ctx rel))
+                      (md-author src-text)
+                      (md-keywords src-text)
+                      (md-description src-text)
+                      (md-toc src-text)
+                      (md-html src-text)
+                      is-index
+                      (dir-rel (. ctx rel))))))
+          (Unit))
+      (HookState "article" (. ctx rel) out-rel (page-title src-text (. ctx rel))
+                 (md-author src-text)
+                 (md-keywords src-text)
+                 (md-description src-text)
+                 "" (file-mtime src-path)))))
+
+(define #:pub [(markdown-hook-src [ctx HookCtx] [src-text String]) HookState]
+  (markdown-hook-render ctx (rewrite src-text)))
+
+(define [(markdown-hook [ctx HookCtx]) HookState]
+  (markdown-hook-src ctx (read-text (path-join (. ctx src) (. ctx rel)))))
+
+(define [(irqdoc-hook [ctx HookCtx]) HookState]
+  (markdown-hook-render ctx (read-text (path-join (. ctx src) (. ctx rel)))))
+
+;;; --- assets ---------------------------------------------------------------
+
+(define [(asset-hook [ctx HookCtx]) HookState]
+  (let ((src-path (path-join (. ctx src) (. ctx rel)))
+        (out-path (path-join (. ctx out) (. ctx rel))))
+    (begin
+      (if (need-rebuild? src-path out-path (. ctx force))
+          (if (copy-file src-path out-path)
+              (Unit)
+              (begin (eprint (str-concat "cannot copy " src-path)) (Unit)))
+          (Unit))
+      (HookState "asset" (. ctx rel) (. ctx rel) (path-basename (. ctx rel))
+                 "" "" "" "" (file-mtime src-path)))))
+
+;;; --- index ----------------------------------------------------------------
+
+(define [(index-hook [ctx HookCtx]) HookState]
+  (let ((dir (path-join (. ctx out) (. ctx rel)))
+        (index-out (path-join (path-join (. ctx out) (. ctx rel)) "index.html"))
+        (title (: (if (= (str-len (. (. ctx index-state) title)) 0)
+                      (if (= (str-len (. ctx rel)) 0)
+                          "首页"
+                          (path-basename (. ctx rel)))
+                      (. (. ctx index-state) title)) String)))
+    (begin
+      (if (or (not (path-exists? index-out))
+              (and (. ctx index)
+                   (not (str= (. (. ctx index-state) kind) "article"))))
+          (begin
+            (mkdir-p dir)
+            (write-text! index-out
+              (render-page
+                (Page title
+                      (. (. ctx index-state) author)
+                      (. (. ctx index-state) keywords)
+                      (. (. ctx index-state) description)
+                      "" "<p>这个目录还没有自己的介绍，先从下面的时间线开始吧。</p>"
+                      #t (. ctx rel)))))
+          (Unit))
+      (write-index (. ctx out) (. ctx rel) (. ctx articles) (. ctx catalogs))
+      (HookState "dir" "" (path-join (. ctx rel) "index.html") title
+                 (. (. ctx index-state) author)
+                 (. (. ctx index-state) keywords)
+                 (. (. ctx index-state) description)
+                 "" (dir-mtime (. ctx articles) (. ctx catalogs))))))
+
+(define [(dir-mtime [articles (Vec HookState)] [catalogs (Vec HookState)]) Int]
+  (let loop ((i 0) (acc 0))
+    (if (>= i (vec-len articles))
+        (let loop2 ((j 0) (acc2 acc))
+          (if (>= j (vec-len catalogs))
+              acc2
+              (loop2 (+ j 1)
+                     (if (> (. (vec-at catalogs j) mtime) acc2)
+                         (. (vec-at catalogs j) mtime)
+                         acc2))))
+        (loop (+ i 1)
+              (if (> (. (vec-at articles i) mtime) acc)
+                  (. (vec-at articles i) mtime)
+                  acc)))))
+
+(define #:pub [(dispatch-hook [ctx HookCtx]) HookState]
+  (if (str= (. ctx kind) "markdown")
+      (markdown-hook ctx)
+      (if (str= (. ctx kind) "irqdoc")
+          (irqdoc-hook ctx)
+          (if (str= (. ctx kind) "asset")
+              (asset-hook ctx)
+              (index-hook ctx)))))
+

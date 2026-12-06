@@ -1,0 +1,29 @@
+;;; blog/src/index.irq — root directory hook.
+;;;
+;;; The blog vocabulary lives in `blog/src/vocab.irq` and is applied by the
+;;; Markdown hook, so this script only needs the ordinary builder traversal.
+
+(module blog:site)
+
+(import std/fs)
+(import std/str)
+(import builder/site)
+(import builder/hooks-default)
+(import builder/model)
+
+(define #:abi C [(irq_parallel_worker [ctx String] [i Int]) Int]
+  (with-alg (default-hooks) (run-job ctx i)))
+
+(define [(site-arg [i Int]) String] (if (< i (argc)) (argv i) ""))
+
+(define [(main) Int]
+  (let ((src (site-arg 1))
+        (out (site-arg 2))
+        (state (site-arg 3))
+        (jobs (str->int (site-arg 4)))
+        (force (str= (site-arg 5) "1"))
+        (index (str= (site-arg 6) "1"))
+        (rel (site-arg 7)))
+    (let ((cfg (Config src out jobs force index #f #f)))
+      (let ((d (: (build-normal cfg rel (path-join src rel)) DirState)))
+        (begin (write-text! state (dirstate-to-text d)) 0)))))

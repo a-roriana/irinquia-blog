@@ -1,0 +1,16 @@
+;;; blog/builder/docdsl.irq — compatibility shim over the `doc/` DSL.
+;;;
+;;; The DSL now lives in `doc/src/{ast,output,math,dsl,katex,html}.irq`; the
+;;; blog imports `doc:markdown` / `doc:dsl` directly.  This module stays as a
+;;; one-line rendering helper for callers that still say `(import docdsl)`.
+
+(module blog:builder:docdsl)
+
+(import doc:ast)
+(import doc:output)
+(import doc:dsl)
+(import doc:katex)
+
+;;; Render an ```irqmath body to KaTeX TeX.
+(define #:pub [(render-katex [src String]) String]
+  (doc-text (with-alg (katex-output) (render-irqmath src))))
