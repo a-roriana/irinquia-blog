@@ -5,6 +5,8 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 
 这只是个说明性文档, 所以很多平凡的东西就不展示了: 任何一个受过训练的读者都应该能平凡地补全它们~~, 而未受训练的读者写出来了也得先训练才能读懂~~.
 
+这套演算本身很大程度上是为了native世界服务的: image世界里动态类型是祖宗之法#{footnote ~~天命不足畏, 祖宗不足法, 人言不足恤~~}, 所以要做演算会更复杂一点, 很多确定性的东西也只能动态做, 或者推给gc之类的设施做.
+
 #(define (elam x e) {#{sym lambda} #x.#thin#e})
 #(define (elet x e1 e2) {#{kw let}#med#x = #e1#med#{kw in}#med#e2})
 #(define (eelim v x1 e1 x2 e2) {#{opname elim}#(paren {#v;#med#x1.#thin#e1;#med#x2.#thin#e2})})
@@ -28,11 +30,9 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 基础演算就是标准的ANF, 这里省略了那些好补全而不影响下面介绍演算的部分:
 
 $$
-#(define (defsyn name vars hands) ...)  ;; TODO
-
-#(defsyn {Type} #'({A} {B}) #'(bot {A + B} {A #to B})) \
-#(defsyn {Value} #'({v} {Name x} {Expr e}) #'({x} {#inl v} {#inr v} (elam {x} {e}))) \
-#(defsyn {Expr} #'({e} {Value v} {Name x}) #'({v} (elet {x} {e_1} {e_2}) (app v_1 v_2) (eelim {v} {x_1} {e_1} {x_2} {e_2}) {#absurd v} {#fix v}))
+#(defsyn {Type} #'({A} {B}) #'(bot {A + B} {A #to B})) \\
+#(defsyn {Value} #'({v} {Name x} {Expr e}) #'({x} {#inl v} {#inr v} (elam {x} {e}))) \\
+#(defsyn {Expr} #'({e} {Value v} {Name x}) #'({v} (elet {x} {e_1} {e_2}) (app {v_1} {v_2}) (eelim {v} {x_1} {e_1} {x_2} {e_2}) {#absurd v} {#fix v}))
 $$
 
 类型规则就是很朴素的STLC:
@@ -106,9 +106,9 @@ irinquia的演算里仅有的用量模态是 $\{0, 1\} #times \{0, 1, #omega\}$,
 有这么几个定义起来很无趣的运算:
 
 $$
-(l_1, u_1) #meet (l_2, u_2) = (max(l_1, l_2), min(u_1, u_2)) \
-(l_1, u_1) #lte (l_2, u_2) = l_2 #lte l_1 #land u_1 #lte u_2 \
-#use(l, 0) = #error, #use(l, 1) = (0, 0), #use(l, #omega) = (0, #omega) \
+(l_1, u_1) #meet (l_2, u_2) = (max(l_1, l_2), min(u_1, u_2)) \\
+(l_1, u_1) #lte (l_2, u_2) = l_2 #lte l_1 #land u_1 #lte u_2 \\
+#use(l, 0) = #error, #use(l, 1) = (0, 0), #use(l, #omega) = (0, #omega) \\
 #discharged(l, u) = (l = 0)
 $$
 
@@ -118,25 +118,48 @@ $$
 #tyMod(#bot) = (0, #omega), #tyMod(A + B) = #tyMod(A) #meet #tyMod(B), #tyMod(A #{to m} B) = m
 $$
 
-带了模态的类型判断不再能用一个简单的上下文决定, 这里选择的是输入-输出风格: $#Gamma_1 |- e: A -| #Gamma_2$, 表示环境
-$#Gamma_1$ 中求值完 $e$ 后剩下的环境是 $#Gamma_2$. 稍微有趣一点的规则大概有:
+带了模态的类型判断不再能用一个简单的上下文决定, 这里选择的是输入-输出风格: $#Gamma_1 #vdash e: A #dashv #Gamma_2$, 表示环境
+$#Gamma_1$ 中求值完 $e$ 后剩下的环境是 $#Gamma_2$. 于是很多规则都要重写一下, 比较不平凡的有这些:
 
 $$
-#(defrule {t-sub}
-    (: {#Gamma_1} |- {e: A} -| {#Gamma_2}) {#Gamma_2 #lte #Gamma'_2}
-    ---
-    (: {#Gamma_1} |- {e: A} -| {#Gamma'_2}))
 #(defrule {v-var}
     {#use(#tyMod(A)) = m}
     ---
     (: Gamma {x: A} |-v {x: A} -| Gamma {x: A @ m}))
+#(defrule {t-absurd}
+    (: {#Gamma_1} |-v {v: #bot} -| {#Gamma_2})
+    ---
+    (: {#Gamma_1} |- {#absurd v: A} -| {#Gamma_2}))
+#(defrule {t-app}
+    (: {#Gamma_1} |-v {v_1: A #{to (l, u)} B} -| {#Gamma_2})
+    (: {#Gamma_2} |-v {v_2: A} -| {#Gamma_3})
+    ---
+    (: {#Gamma_1} |- (app {v_1} {v_2}) {B} -| {#Gamma_3}))
 #(defrule {t-let}
     (: {#Gamma_1} |- {e_1: A} -| {#Gamma_2})
     (: {#Gamma_2} {x: A} |- {e_2: B} -| {#Gamma_3} {x: A @ m})
     {#discharged(m)}
     ---
     (: {#Gamma_1} |- (elet {x} {e_1} {e_2}) {B} -| {#Gamma_3}))
+#(defrule {t-elim}
+    (: {#Gamma_1} |-v {v: A + B} -| {#Gamma_2})
+    (: {#Gamma_2} {x_1: A} |- {e_1: C} -| {#Gamma_3} {x_1: A @ m_1})
+    (: {#Gamma_2} {x_2: B} |- {e_2: C} -| {#Gamma_4} {x_2: B @ m_2})
+    {#discharged(m_1)} {#discharged(m_2)}
+    ---
+    (: {#Gamma_1} |- (eelim {v} {x_1} {e_1} {x_2} {e_2}) {C} -| {#Gamma_3 #meet #Gamma_4}))
 $$
+
+容易看出, 在$#use(l, 0) = #error$的情况下, 加上所有类型都不会有$u=0$, $u=0$这种情况其实只会用于变量确实用尽了的情况, 或者蕴含某种错误. 这样会丢掉idris2里用modality表示擦除的好处, 但这算是某种必要代价.
+
+这里elim的选择其实有两种: 强制分支两边上下文相同, 或者现在选择的这种, 取两边上下文的meet. 考虑到所有改变模态上界的操作都会以相同的方式改变模态下界, 而进入elim时显然大家模态都相同, 因此在分支合并时, 会有这么几种情况, 不妨设$l_1 #lte l_2$:
+
+- $m_1 = m_2$, 这里$l_1 = l_2 #implies m_1 = m_2$: 这种情况平凡合法
+- $m_1 = (0, 0), m_2 = (1, 1)$: 此时的meet是$(0, 1)$, 无法使用并且不合法, 实际实现时会有个early error, 演算里会在离开词法作用域时因为不满足discharged的要求而不合法
+- $m_1 = (0, #omega), m_2 = (1, #omega)$: 此时的meet是$(1, #omega)$, 逻辑上没有问题: $m_1$仍然可以被使用, 并且$m_2$所在的分支尚未完成使用的义务
+- 容易验证其他情况下不可能构造出一个初始的$m_0$, 使得$m_1$和$m_2$都从$m_0$可达.
+
+absurd的不可达语义其实有点麻烦. 在此处不可达并且有尚未使用的
 
 ## 行为世界: 签名和袋鼠
 
