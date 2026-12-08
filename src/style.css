@@ -564,13 +564,13 @@ div.sourceCode {
 }
 pre.sourceCode {
   margin: 0;
-  padding: 0.85rem 1rem 0.85rem 0.8rem;
+  padding: 0.65rem 1rem 0.65rem 0.8rem;
   background: var(--code-bg);
   color: var(--code-fg);
   border: 1px solid var(--line);
   border-radius: 8px;
   overflow-x: auto;
-  line-height: 1.6;
+  line-height: 1.5;
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
@@ -584,6 +584,10 @@ pre.sourceCode code {
   border-radius: 0;
   font-size: 0.86rem;
   tab-size: 2;
+  /* the builder puts a "\n" after every `.code-line` block; with `pre` spacing
+   * that newline would add a blank line between every pair of lines, so the
+   * container collapses it and only `.code-line` keeps `white-space: pre` */
+  white-space: normal;
 }
 
 .sourceCode { counter-reset: code-line 0; }
@@ -604,6 +608,8 @@ pre.sourceCode code {
   color: var(--faint);
   user-select: none;
 }
+/* a blank source line still gets a line box */
+.sourceCode .code-line:empty::after { content: "\200b"; }
 .sourceCode .code-line:hover { background: var(--accent-wash); }
 .sourceCode .code-line:hover::before { color: var(--accent); }
 
@@ -696,8 +702,6 @@ div.sourceCode:hover .copy-btn,
   margin: 0;
   padding: 0.35rem 0.2rem;
 }
-/* a lone BNF that is wider than the column is stacked: one alternative per line */
-.math-item.is-stacked { padding-top: 0.2rem; padding-bottom: 0.2rem; }
 .math-item .katex-display { margin: 0; }
 
 /* `defcases`: clauses sit side by side and wrap clause-by-clause only when the
@@ -707,49 +711,94 @@ div.sourceCode:hover .copy-btn,
   --flow-gap-y: 0.2rem;
 }
 
-/* Inference rule (`defrule`): premises wrap in a flex container above a real
- * CSS bar (the conclusion's top border); the name is a quiet label beside it.
- * Each formula is its own inline KaTeX span, so a wide rule wraps instead of
+/* Inference rule (`defrule`): a 2x3 grid.  Premises wrap in a flex row (row 1),
+ * the bar is its own row (row 2), the conclusion sits below it (row 3) and the
+ * name is centred on the bar in column 2, whatever the premises wrap into.
+ * Every formula is its own inline KaTeX span, so a wide rule wraps instead of
  * overflowing. */
 .rule {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.2rem 0.7rem;
-  min-width: 0;
+  display: inline-grid;
+  grid-template-columns: minmax(0, auto) auto;
+  grid-template-rows: auto auto auto;
+  column-gap: 0.7rem;
   max-width: 100%;
-}
-.rule-body {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
   min-width: 0;
-  max-width: 100%;
+  line-height: 1.25;
 }
 .rule-premises {
+  grid-column: 1;
+  grid-row: 1;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   align-items: flex-end;
-  gap: 0.45rem 2rem;
-  padding: 0 0.5rem 0.45rem;
+  gap: 0.25rem 1.7rem;
+  padding: 0 0.4rem 0.22rem;
 }
 .rule-premises:empty { display: none; }
-.rule-concl {
-  display: block;
-  padding: 0.45rem 0.5rem 0;
+.rule-bar {
+  grid-column: 1;
+  grid-row: 2;
   border-top: 1.5px solid var(--fg);
+}
+.rule-concl {
+  grid-column: 1;
+  grid-row: 3;
+  display: block;
+  padding: 0.2rem 0.4rem 0;
   text-align: center;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
 }
 .rule-name {
-  flex: none;
-  padding-bottom: 0.35rem;
+  grid-column: 2;
+  grid-row: 2;
+  /* zero-height row cell: the label is centred on the bar and overflows evenly */
+  height: 0;
+  display: flex;
+  align-items: center;
   font-family: var(--mono);
   font-size: 0.8rem;
-  line-height: 1.2;
+  line-height: 1;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* BNF (`defsyn`, Granule-paper style): `nonterminals ::=` then the
+ * alternatives, which wrap like words (each `| alt` stays in one piece); the
+ * plain-text label is right-aligned like an equation tag.  Best-effort: it only
+ * wraps when the line is full, first dropping the alternatives under
+ * `::=` and finally the label under the definition. */
+.math-row > .math-item.bnf {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 1.4rem;
+  line-height: 1.5;
+}
+.bnf-def {
+  flex: 1 1 20rem;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.7rem;
+}
+.bnf-lhs { flex: none; }
+.bnf-alts {
+  flex: 1 1 16rem;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.7rem;
+}
+.bnf-label {
+  flex: none;
+  margin-left: auto;
+  font-size: 0.9rem;
   color: var(--muted);
   white-space: nowrap;
 }

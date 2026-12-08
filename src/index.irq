@@ -16,59 +16,16 @@
 (import builder/hooks-default)
 (import builder/model)
 
-;;; A syntax variable written `{Name x}` / `{Expr e}`: its leading capitalised
-;;; word is a category name, set upright with `(text ...)`.
-(define [(syn-var-doc [sx SExpr] [ns (Vec DocNode)]) SExpr]
-  (if (= (vec-len ns) 0)
-      sx
-      (elim (vec-at ns 0)
-        ((DNText t)
-          (let ((k (: (str-find t " ") Int)))
-            (if (and (>= k 2) (>= (str-at t 0) 65) (<= (str-at t 0) 90))
-                (let ((out (: (vec-new) (Vec DocNode)))
-                      (targs (: (vec-new) (Vec SExpr))))
-                  (begin
-                    (vec-push! targs (SStr (str-sub t 0 k)))
-                    (vec-push! out (DNEval (mk-call "text" targs)))
-                    (vec-push! out (DNText (str-sub t k (- (str-len t) k))))
-                    (let loop ((i 1))
-                      (if (>= i (vec-len ns))
-                          (Unit)
-                          (begin (vec-push! out (vec-at ns i)) (loop (+ i 1)))))
-                    (SDoc out)))
-                sx)))
-        ((DNLine) sx) ((DNComma) sx) ((DNGroup g) sx)
-        ((DNEval e) sx) ((DNSub a) sx) ((DNSup a) sx))))
-
-(define [(syn-var [sx SExpr]) SExpr]
-  (elim sx
-    ((SDoc ns) (syn-var-doc sx ns))
-    ((SSym nm) sx) ((SStr t) sx) ((SEllipsis) sx) ((SList xs) sx) ((SQuote xs) sx)))
-
-(define [(syn-vars [sx SExpr]) SExpr]
-  (elim sx
-    ((SQuote xs)
-      (let ((out (: (vec-new) (Vec SExpr))))
-        (begin
-          (let loop ((i 0))
-            (if (>= i (vec-len xs))
-                (Unit)
-                (begin (vec-push! out (syn-var (vec-at xs i))) (loop (+ i 1)))))
-          (SQuote out))))
-    ((SDoc ns) (syn-var sx))
-    ((SSym nm) sx) ((SStr t) sx) ((SEllipsis) sx) ((SList xs) sx)))
-
-;;; `(defsyn name vars hands)` -> `(bnf (text name) vars hands)`: the name (and
-;;; each variable's category word) is upright text, not math italic.
+;;; `(defsyn label vars hands)` -> `(bnf label vars hands)`: Granule-paper style,
+;;; `vars` (the nonterminals) stand left of `::=` and `label` is the plain-text
+;;; tag on the right.
 (define [(elab-defsyn [args (Vec SExpr)]) ElabResult]
   (if (< (vec-len args) 3)
       (ElabTo (SList (vec-new)))
-      (let ((out (: (vec-new) (Vec SExpr)))
-            (name-args (: (vec-new) (Vec SExpr))))
+      (let ((out (: (vec-new) (Vec SExpr))))
         (begin
-          (vec-push! name-args (vec-at args 0))
-          (vec-push! out (mk-call "text" name-args))
-          (vec-push! out (syn-vars (vec-at args 1)))
+          (vec-push! out (vec-at args 0))
+          (vec-push! out (vec-at args 1))
           (vec-push! out (vec-at args 2))
           (ElabTo (mk-call "bnf" out))))))
 

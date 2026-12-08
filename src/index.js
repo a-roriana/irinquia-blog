@@ -371,48 +371,15 @@ function katexInto(el, tex, display) {
   }
 }
 
-/* The builder emits the math flow structurally:
- *   .math-block > .math-flow > .math-row > .math.display.math-item
- * BNF items also carry `data-stacked` (the one-alternative-per-row TeX).  The
- * front end no longer splits TeX strings; it only renders each item and swaps
- * a BNF item to its stacked alternative when the normal form overflows. */
-function fitBnf(el) {
-  if (el._normalTex === undefined) el._normalTex = el.textContent || "";
-  const normal = el._normalTex;
-  const stacked = el.dataset.stacked || "";
-  el.classList.remove("is-stacked");
-  katexInto(el, normal, true);
-  if (stacked && el.scrollWidth > el.clientWidth + 1) {
-    katexInto(el, stacked, true);
-    el.classList.add("is-stacked");
-  }
-}
-
-let lastWidth = window.innerWidth;
-
-function refitMath() {
-  document.querySelectorAll(".math-item[data-stacked]").forEach(fitBnf);
-}
-
+/* The builder emits the math flow structurally (`.math-block > .math-flow >
+ * .math-row > .math-item`): rules, BNFs and cases are HTML skeletons whose
+ * leaves are `.math` spans, and CSS does all the wrapping.  The front end only
+ * renders each `.math` span. */
 function renderMath() {
   if (typeof katex === "undefined") return;
   document.querySelectorAll(".math").forEach((el) => {
-    const display = el.classList.contains("display");
-    if (el.dataset.stacked) {
-      fitBnf(el);
-      return;
-    }
     if (el.dataset.rendered === "1") return;
-    katexInto(el, el.textContent || "", display);
-  });
-  // web-font metrics arrive late; re-measure the stackable BNFs then, and on resize
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(refitMath);
-  let timer = 0;
-  window.addEventListener("resize", () => {
-    if (window.innerWidth === lastWidth) return;
-    lastWidth = window.innerWidth;
-    clearTimeout(timer);
-    timer = setTimeout(refitMath, 150);
+    katexInto(el, el.textContent || "", el.classList.contains("display"));
   });
 }
 
