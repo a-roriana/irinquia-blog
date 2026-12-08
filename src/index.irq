@@ -1,18 +1,156 @@
-;;; blog/src/index.irq — root directory hook.
+;;; blog/src/index.irq — root directory hook and blog domain elaborations.
 ;;;
-;;; The blog vocabulary lives in `blog/src/vocab.irq` and is applied by the
-;;; Markdown hook, so this script only needs the ordinary builder traversal.
+;;; Domain surface forms (`defsyn`, `defrule`, `defcases`) live here rather than
+;;; in `doc/` core and are registered into each document's `Env` via
+;;; `env-add-elab!`.
 
 (module blog:site)
 
 (import std/fs)
 (import std/str)
+(import doc:ast)
+(import doc:elab)
+(import doc:dsl)
 (import builder/site)
+(import builder/hooks)
 (import builder/hooks-default)
 (import builder/model)
 
+;;; A syntax variable written `{Name x}` / `{Expr e}`: its leading capitalised
+;;; word is a category name, set upright with `(text ...)`.
+(define [(syn-var-doc [sx SExpr] [ns (Vec DocNode)]) SExpr]
+  (if (= (vec-len ns) 0)
+      sx
+      (elim (vec-at ns 0)
+        ((DNText t)
+          (let ((k (: (str-find t " ") Int)))
+            (if (and (>= k 2) (>= (str-at t 0) 65) (<= (str-at t 0) 90))
+                (let ((out (: (vec-new) (Vec DocNode)))
+                      (targs (: (vec-new) (Vec SExpr))))
+                  (begin
+                    (vec-push! targs (SStr (str-sub t 0 k)))
+                    (vec-push! out (DNEval (mk-call "text" targs)))
+                    (vec-push! out (DNText (str-sub t k (- (str-len t) k))))
+                    (let loop ((i 1))
+                      (if (>= i (vec-len ns))
+                          (Unit)
+                          (begin (vec-push! out (vec-at ns i)) (loop (+ i 1)))))
+                    (SDoc out)))
+                sx)))
+        ((DNLine) sx) ((DNComma) sx) ((DNGroup g) sx)
+        ((DNEval e) sx) ((DNSub a) sx) ((DNSup a) sx))))
+
+(define [(syn-var [sx SExpr]) SExpr]
+  (elim sx
+    ((SDoc ns) (syn-var-doc sx ns))
+    ((SSym nm) sx) ((SStr t) sx) ((SEllipsis) sx) ((SList xs) sx) ((SQuote xs) sx)))
+
+(define [(syn-vars [sx SExpr]) SExpr]
+  (elim sx
+    ((SQuote xs)
+      (let ((out (: (vec-new) (Vec SExpr))))
+        (begin
+          (let loop ((i 0))
+            (if (>= i (vec-len xs))
+                (Unit)
+                (begin (vec-push! out (syn-var (vec-at xs i))) (loop (+ i 1)))))
+          (SQuote out))))
+    ((SDoc ns) (syn-var sx))
+    ((SSym nm) sx) ((SStr t) sx) ((SEllipsis) sx) ((SList xs) sx)))
+
+;;; `(defsyn name vars hands)` -> `(bnf (text name) vars hands)`: the name (and
+;;; each variable's category word) is upright text, not math italic.
+(define [(elab-defsyn [args (Vec SExpr)]) ElabResult]
+  (if (< (vec-len args) 3)
+      (ElabTo (SList (vec-new)))
+      (let ((out (: (vec-new) (Vec SExpr)))
+            (name-args (: (vec-new) (Vec SExpr))))
+        (begin
+          (vec-push! name-args (vec-at args 0))
+          (vec-push! out (mk-call "text" name-args))
+          (vec-push! out (syn-vars (vec-at args 1)))
+          (vec-push! out (vec-at args 2))
+          (ElabTo (mk-call "bnf" out))))))
+
+;;; `(defrule name p1 ... --- concl)` -> `(rule name '(p1 ...) concl)`
+(define [(elab-defrule [args (Vec SExpr)]) ElabResult]
+  (let ((sep (: (find-sym args "---" 0) Int)))
+    (if (or (< sep 1) (>= (+ sep 1) (vec-len args)))
+        (ElabTo (SList (vec-new)))
+        (let ((out (: (vec-new) (Vec SExpr))))
+          (begin
+            (vec-push! out (vec-at args 0))
+            (vec-push! out (SQuote (elab-slice args 1 sep)))
+            (vec-push! out (vec-at args (+ sep 1)))
+            (ElabTo (mk-call "rule" out)))))))
+
+(define [(cases-clause-items [sx SExpr]) (Vec SExpr)]
+  (elim sx
+    ((SQuote items) items)
+    ((SList items) items)
+    ((SSym nm) (vec-new))
+    ((SStr t) (vec-new))
+    ((SEllipsis) (vec-new))
+    ((SDoc ns) (vec-new))))
+
+(define [(cases-fn-expr [name SExpr]) SExpr]
+  (let ((id (sexpr-doc-ident name)))
+    (if (> (str-len id) 0)
+        (let ((args (: (vec-new) (Vec SExpr))))
+          (begin
+            (vec-push! args (SSym id))
+            (vec-push! args name)
+            (mk-call "resolve" args)))
+        name)))
+
+;;; `(defcases name '(pat1 rhs1) ...)` -> `(items (sp lhs1 "=" rhs1) ...)`:
+;;; side-by-side clauses that wrap only when the line is full.
+(define [(elab-defcases [args (Vec SExpr)]) ElabResult]
+  (let ((n (vec-len args)))
+    (if (< n 2)
+        (ElabTo (SList (vec-new)))
+        (let ((fn-sx (cases-fn-expr (vec-at args 0)))
+              (out (: (vec-new) (Vec SExpr))))
+          (begin
+            (let loop ((i 1))
+              (if (>= i n)
+                  (Unit)
+                  (let ((items (cases-clause-items (vec-at args i))))
+                    (begin
+                      (if (>= (vec-len items) 2)
+                          (let ((lhs-nodes (: (vec-new) (Vec DocNode)))
+                                (clause (: (vec-new) (Vec SExpr))))
+                            (begin
+                              (vec-push! lhs-nodes (DNEval fn-sx))
+                              (vec-push! lhs-nodes (DNText "("))
+                              (vec-push! lhs-nodes (DNEval (vec-at items 0)))
+                              (vec-push! lhs-nodes (DNText ")"))
+                              (vec-push! clause (SDoc lhs-nodes))
+                              (vec-push! clause (SStr "="))
+                              (vec-push! clause (vec-at items 1))
+                              (vec-push! out (mk-call "sp" clause))))
+                          (Unit))
+                      (loop (+ i 1))))))
+            (if (< (vec-len out) 1)
+                (ElabTo (SList (vec-new)))
+                (ElabTo (mk-call "items" out))))))))
+
+(define [(setup-blog-env [e Env]) Unit]
+  (begin
+    (env-add-elab! e "defsyn" elab-defsyn)
+    (env-add-elab! e "defrule" elab-defrule)
+    (env-add-elab! e "defcases" elab-defcases)))
+
+(define [(blog-hook-run [ctx HookCtx]) HookState]
+  (let ((src-path (path-join (. ctx src) (. ctx rel))))
+    (if (str= (. ctx kind) "irqdoc")
+        (markdown-hook-render-with ctx (read-text src-path) setup-blog-env)
+        (if (str= (. ctx kind) "markdown")
+            (markdown-hook-src-with ctx (read-text src-path) setup-blog-env)
+            (dispatch-hook ctx)))))
+
 (define #:abi C [(irq_parallel_worker [ctx String] [i Int]) Int]
-  (with-alg (default-hooks) (run-job ctx i)))
+  (run-job-with ctx i blog-hook-run))
 
 (define [(site-arg [i Int]) String] (if (< i (argc)) (argv i) ""))
 

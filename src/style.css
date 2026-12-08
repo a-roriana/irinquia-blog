@@ -700,6 +700,60 @@ div.sourceCode:hover .copy-btn,
 .math-item.is-stacked { padding-top: 0.2rem; padding-bottom: 0.2rem; }
 .math-item .katex-display { margin: 0; }
 
+/* `defcases`: clauses sit side by side and wrap clause-by-clause only when the
+ * line is full (each clause stays in one piece). */
+.math-row[data-kind="cases"] {
+  --flow-gap-x: 1.8rem;
+  --flow-gap-y: 0.2rem;
+}
+
+/* Inference rule (`defrule`): premises wrap in a flex container above a real
+ * CSS bar (the conclusion's top border); the name is a quiet label beside it.
+ * Each formula is its own inline KaTeX span, so a wide rule wraps instead of
+ * overflowing. */
+.rule {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.2rem 0.7rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.rule-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+}
+.rule-premises {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 0.45rem 2rem;
+  padding: 0 0.5rem 0.45rem;
+}
+.rule-premises:empty { display: none; }
+.rule-concl {
+  display: block;
+  padding: 0.45rem 0.5rem 0;
+  border-top: 1.5px solid var(--fg);
+  text-align: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.rule-name {
+  flex: none;
+  padding-bottom: 0.35rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  line-height: 1.2;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 @media (max-width: 720px) {
   .math-flow { --flow-gap-x: 1.6rem; --flow-gap-y: 1.1rem; }
 }
@@ -884,6 +938,53 @@ tbody tr:hover td { background: var(--accent-soft); }
   cursor: help;
 }
 
+.footnote-ref {
+  font-family: var(--mono);
+  font-size: 0.74em;
+  line-height: 0;
+  margin-left: 0.12em;
+}
+.footnote-ref a {
+  color: var(--accent);
+  border-bottom: 0;
+  padding: 0 0.1em;
+}
+.footnote-ref a:hover {
+  text-decoration: underline;
+}
+.footnote-ref:target,
+.footnote-list li:target {
+  animation: target-wash 2.4s ease-out;
+}
+.footnotes {
+  margin-top: 2.8rem;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+.footnotes hr {
+  width: 100%;
+  margin: 0 0 1rem;
+  opacity: 0.6;
+}
+.footnote-list {
+  padding-left: 1.6em;
+  margin: 0.5rem 0;
+}
+.footnote-list li {
+  margin: 0.45rem 0;
+  scroll-margin-top: 1.2rem;
+}
+.footnote-backref {
+  margin-left: 0.35em;
+  font-family: var(--mono);
+  font-size: 0.85em;
+  color: var(--accent);
+  border-bottom: 0;
+}
+.footnote-backref:hover {
+  opacity: 0.8;
+}
+
 @media (max-width: 720px) {
   :root { --indent: 1.2rem; }
   body { padding: 0 1rem; font-size: 16px; line-height: 1.8; }
@@ -909,7 +1010,7 @@ tbody tr:hover td { background: var(--accent-soft); }
   html, body { background: #fff !important; color: #000 !important; }
   body { width: 100%; padding: 0; font-size: 11pt; line-height: 1.6; display: block; min-height: 0; }
   .repl-frame, .replized-content, pre:has(> .repl-frame), footer,
-  .theme-toggle, .code-tools, .page-control, .header-link, header::after { display: none !important; }
+  .theme-toggle, .code-tools, .page-control, .header-link, header::after, .footnote-backref { display: none !important; }
   header { margin-top: 0; border-bottom: 1px solid #000; }
   a { color: inherit; border: 0; }
   main a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 0.85em; color: #555; }

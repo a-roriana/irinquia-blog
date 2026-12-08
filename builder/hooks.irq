@@ -10,6 +10,7 @@
 
 (import std/fs)
 (import std/str)
+(import doc:dsl)
 (import doc:markdown)
 (import ../vocab)
 (import page)
@@ -38,54 +39,51 @@
 
 ;;; --- markdown -------------------------------------------------------------
 
-(define [(page-title [src String] [rel String]) String]
-  (let ((r (md-render src)))
-    (if (and (. (. r meta) has-title)
-             (not (= (str-len (. (. r meta) title)) 0)))
-        (. (. r meta) title)
-        (default-title rel))))
+(define [(page-title-of [r MdResult] [rel String]) String]
+  (if (and (. (. r meta) has-title)
+           (not (= (str-len (. (. r meta) title)) 0)))
+      (. (. r meta) title)
+      (default-title rel)))
 
-(define [(md-html [src String]) String]
-  (let ((r (md-render src))) (. r html)))
+(define [(noop-env-setup [e Env]) Unit] (Unit))
 
-(define [(md-toc [src String]) String]
-  (let ((r (md-render src))) (. r toc)))
-
-(define [(md-author [src String]) String]
-  (let ((r (md-render src))) (. (. r meta) author)))
-
-(define [(md-keywords [src String]) String]
-  (let ((r (md-render src))) (. (. r meta) keywords)))
-
-(define [(md-description [src String]) String]
-  (let ((r (md-render src))) (. (. r meta) description)))
-
-(define #:pub [(markdown-hook-render [ctx HookCtx] [src-text String]) HookState]
+(define #:pub [(markdown-hook-render-with [ctx HookCtx] [src-text String]
+                                          [setup (fn Env Unit)]) HookState]
   (let ((src-path (path-join (. ctx src) (. ctx rel)))
         (out-rel (path-replace-ext (. ctx rel) ".html"))
         (out-path (path-join (. ctx out) (path-replace-ext (. ctx rel) ".html")))
         (is-index (or (str= (path-basename (. ctx rel)) "index.md")
-                      (str= (path-basename (. ctx rel)) "index.irqdoc"))))
-    (begin
-      (if (need-rebuild? src-path out-path (. ctx force))
-          (begin
-            (mkdir-p (path-dirname out-path))
-            (write-text! out-path
-              (render-page
-                (Page (page-title src-text (. ctx rel))
-                      (md-author src-text)
-                      (md-keywords src-text)
-                      (md-description src-text)
-                      (md-toc src-text)
-                      (md-html src-text)
-                      is-index
-                      (dir-rel (. ctx rel))))))
-          (Unit))
-      (HookState "article" (. ctx rel) out-rel (page-title src-text (. ctx rel))
-                 (md-author src-text)
-                 (md-keywords src-text)
-                 (md-description src-text)
-                 "" (file-mtime src-path)))))
+                      (str= (path-basename (. ctx rel)) "index.irqdoc")))
+        (r (md-render-with setup src-text)))
+    (let ((title (page-title-of r (. ctx rel)))
+          (m (. r meta)))
+      (begin
+        (if (need-rebuild? src-path out-path (. ctx force))
+            (begin
+              (mkdir-p (path-dirname out-path))
+              (write-text! out-path
+                (render-page
+                  (Page title
+                        (. m author)
+                        (. m keywords)
+                        (. m description)
+                        (. r toc)
+                        (. r html)
+                        is-index
+                        (dir-rel (. ctx rel))))))
+            (Unit))
+        (HookState "article" (. ctx rel) out-rel title
+                   (. m author)
+                   (. m keywords)
+                   (. m description)
+                   "" (file-mtime src-path))))))
+
+(define #:pub [(markdown-hook-render [ctx HookCtx] [src-text String]) HookState]
+  (markdown-hook-render-with ctx src-text noop-env-setup))
+
+(define #:pub [(markdown-hook-src-with [ctx HookCtx] [src-text String]
+                                       [setup (fn Env Unit)]) HookState]
+  (markdown-hook-render-with ctx (rewrite src-text) setup))
 
 (define #:pub [(markdown-hook-src [ctx HookCtx] [src-text String]) HookState]
   (markdown-hook-render ctx (rewrite src-text)))

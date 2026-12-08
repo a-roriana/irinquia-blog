@@ -133,26 +133,40 @@
 
 ;;; --- worker entry ---------------------------------------------------------
 
-;;; Called by the program's `irq_parallel_worker` under `default-hooks`.
-(define #:pub #:row ((Hook)) [(run-job [dir String] [i Int]) Int]
-  (begin
+(define-type JobRead
+  (JobMissing)
+  (JobCtx [ctx HookCtx]))
+
+(define [(load-job-ctx [dir String] [i Int]) JobRead]
   (let ((cfg (read-lines (path-join dir "config.txt")))
         (job (read-lines (path-join dir (str-concat "job." (int->str i))))))
     (if (or (< (vec-len cfg) 4) (< (vec-len job) 2))
-        1
-        (let ((src (: (vec-at cfg 0) String))
-              (out (: (vec-at cfg 1) String))
-              (force (: (str= (vec-at cfg 2) "1") Bool))
-              (index (: (str= (vec-at cfg 3) "1") Bool))
-              (kind (: (vec-at job 0) String))
-              (rel (: (vec-at job 1) String)))
-          (let ((ctx (HookCtx src out rel force index kind
-                              (vec-new) (vec-new) (empty-state))))
-            (begin
-              (let ((state (hook-run ctx)))
-                (write-text! (path-join dir (str-concat "state." (int->str i)))
-                            (state-to-text state)))
-              0)))))))
+        (JobMissing)
+        (JobCtx (HookCtx (vec-at cfg 0)
+                         (vec-at cfg 1)
+                         (vec-at job 1)
+                         (str= (vec-at cfg 2) "1")
+                         (str= (vec-at cfg 3) "1")
+                         (vec-at job 0)
+                         (vec-new) (vec-new) (empty-state))))))
+
+(define [(save-job-state [dir String] [i Int] [state HookState]) Int]
+  (begin
+    (write-text! (path-join dir (str-concat "state." (int->str i)))
+                 (state-to-text state))
+    0))
+
+;;; Called by a custom `index.irq`'s `irq_parallel_worker` with an explicit hook handler.
+(define #:pub [(run-job-with [dir String] [i Int] [handler (fn HookCtx HookState)]) Int]
+  (elim (load-job-ctx dir i)
+    ((JobMissing) 1)
+    ((JobCtx ctx) (save-job-state dir i (handler ctx)))))
+
+;;; Called by the program's `irq_parallel_worker` under `default-hooks`.
+(define #:pub #:row ((Hook)) [(run-job [dir String] [i Int]) Int]
+  (elim (load-job-ctx dir i)
+    ((JobMissing) 1)
+    ((JobCtx ctx) (save-job-state dir i (hook-run ctx)))))
 
 ;;; --- directory build ------------------------------------------------------
 

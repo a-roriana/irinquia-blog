@@ -9,7 +9,7 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 
 #(define (elam x e) {#{sym lambda} #x.#thin#e})
 #(define (elet x e1 e2) {#{kw let}#med#x = #e1#med#{kw in}#med#e2})
-#(define (eelim v x1 e1 x2 e2) {#{opname elim}#(paren {#v;#med#x1.#thin#e1;#med#x2.#thin#e2})})
+#(define (eelim v x1 e1 x2 e2) {#{kw elim}#(paren {#v;#med#x1.#thin#e1;#med#x2.#thin#e2})})
 #(define inl #{opname inl})
 #(define inr #{opname inr})
 #(define absurd #{opname absurd})
@@ -22,6 +22,7 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
     (span #:class "citation-needed"
         a
         (sup #:class "cn-tag" #:title "此论述需要补充可靠来源" "[来源请求]")))
+#(define (todo a) {})
 
 ## 基础演算
 
@@ -31,8 +32,8 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 
 $$
 #(defsyn {Type} #'({A} {B}) #'(bot {A + B} {A #to B})) \\
-#(defsyn {Value} #'({v} {Name x} {Expr e}) #'({x} {#inl v} {#inr v} (elam {x} {e}))) \\
-#(defsyn {Expr} #'({e} {Value v} {Name x}) #'({v} (elet {x} {e_1} {e_2}) (app {v_1} {v_2}) (eelim {v} {x_1} {e_1} {x_2} {e_2}) {#absurd v} {#fix v}))
+#(defsyn {Value} #'({v} {#{text Name } x} {#{text Expr } e}) #'({x} {#inl v} {#inr v} (elam {x} {e}))) \\
+#(defsyn {Expr} #'({e} {#{text Value } v} {#{text Name } x}) #'({v} (elet {x} {e_1} {e_2}) (app {v_1} {v_2}) (eelim {v} {x_1} {e_1} {x_2} {e_2}) {#absurd v} {#fix v}))
 $$
 
 类型规则就是很朴素的STLC:
@@ -103,19 +104,24 @@ irinquia的模态选择了类型内生的风格, 主要原因是irinquia目前�
 
 irinquia的演算里仅有的用量模态是 $\{0, 1\} #times \{0, 1, #omega\}$, 分别表示用量的下界与上界: 是否必须使用, 还能使用几次. $(1, 0)$ 这个奇怪用量保留不仅为了对称性, 更重要的是有别的机制能用到.
 
-有这么几个定义起来很无趣的运算:
+有这么几个定义起来很无趣的运算, 同时得加一条类型规则:
 
 $$
 (l_1, u_1) #meet (l_2, u_2) = (max(l_1, l_2), min(u_1, u_2)) \\
 (l_1, u_1) #lte (l_2, u_2) = l_2 #lte l_1 #land u_1 #lte u_2 \\
-#use(l, 0) = #error, #use(l, 1) = (0, 0), #use(l, #omega) = (0, #omega) \\
-#discharged(l, u) = (l = 0)
+#(defcases {use} #'({l, 0} error) #'({l, 1} {(0, 0)}) #'({l, #omega} {(0, #omega)})) \\
+#discharged(l, u) = (l = 0) \\
+#(defsyn {Type, more} #'({A} {#{text Modality } m}) #'({A @ m}))
 $$
+
+这些个运算可能被用于上下文上, 这里定义上下文里的对应运算就是里面类型的运算的逐点版本, 如果逐点不能平凡定义, i.e. 变量集合不相等或者里头有不一样的类型, 那就认为在这里会报错.
 
 类型的模态计算规则也很朴素:
 
 $$
-#tyMod(#bot) = (0, #omega), #tyMod(A + B) = #tyMod(A) #meet #tyMod(B), #tyMod(A #{to m} B) = m
+#(defcases {tyMod}
+    #'({#bot} {(0, #omega)}) #'({A + B} {#tyMod(A) #meet #tyMod(B)})
+    #'({A #{to m} B} {m}) #'({A @ m} {m}))
 $$
 
 带了模态的类型判断不再能用一个简单的上下文决定, 这里选择的是输入-输出风格: $#Gamma_1 #vdash e: A #dashv #Gamma_2$, 表示环境
@@ -127,7 +133,7 @@ $$
     ---
     (: Gamma {x: A} |-v {x: A} -| Gamma {x: A @ m}))
 #(defrule {t-absurd}
-    (: {#Gamma_1} |-v {v: #bot} -| {#Gamma_2})
+    (: {#Gamma_1} |-v {v: #bot} -| {#Gamma_2}) {#discharged(#Gamma_2)}
     ---
     (: {#Gamma_1} |- {#absurd v: A} -| {#Gamma_2}))
 #(defrule {t-app}
@@ -150,16 +156,47 @@ $$
     (: {#Gamma_1} |- (eelim {v} {x_1} {e_1} {x_2} {e_2}) {C} -| {#Gamma_3 #meet #Gamma_4}))
 $$
 
-容易看出, 在$#use(l, 0) = #error$的情况下, 加上所有类型都不会有$u=0$, $u=0$这种情况其实只会用于变量确实用尽了的情况, 或者蕴含某种错误. 这样会丢掉idris2里用modality表示擦除的好处, 但这算是某种必要代价.
+容易看出, 在$#use(l, 0) = #error$的情况下, 加上所有类型都不会有$u=0$, 因为不能手写, 从而也不能从推导中得到, $u=0$这种情况其实只会用于变量确实用尽了的情况, 或者蕴含某种错误. 这样会丢掉idris2里用modality表示擦除的好处, 但这算是某种必要代价.
 
 这里elim的选择其实有两种: 强制分支两边上下文相同, 或者现在选择的这种, 取两边上下文的meet. 考虑到所有改变模态上界的操作都会以相同的方式改变模态下界, 而进入elim时显然大家模态都相同, 因此在分支合并时, 会有这么几种情况, 不妨设$l_1 #lte l_2$:
 
-- $m_1 = m_2$, 这里$l_1 = l_2 #implies m_1 = m_2$: 这种情况平凡合法
-- $m_1 = (0, 0), m_2 = (1, 1)$: 此时的meet是$(0, 1)$, 无法使用并且不合法, 实际实现时会有个early error, 演算里会在离开词法作用域时因为不满足discharged的要求而不合法
+- $m_1 = m_2$, $m_1 = (0, 0), m_2 = (0, 1)$, 剩余所有情况下$l_1 = l_2 #implies m_1 = m_2$: 这种情况平凡合法
+- $m_1 = (0, 0), m_2 = (1, 1)$: 此时的meet是$(1, 0)$, 无法使用并且不合法, 实际实现时会有个early error, 演算里会在离开词法作用域时因为不满足discharged的要求而不合法
 - $m_1 = (0, #omega), m_2 = (1, #omega)$: 此时的meet是$(1, #omega)$, 逻辑上没有问题: $m_1$仍然可以被使用, 并且$m_2$所在的分支尚未完成使用的义务
 - 容易验证其他情况下不可能构造出一个初始的$m_0$, 使得$m_1$和$m_2$都从$m_0$可达.
 
-absurd的不可达语义其实有点麻烦. 在此处不可达并且有尚未使用的
+对于absurd, 注意到任何产生$#bot$的东西之后都不可达, 那么在那一点上还没有discharged的变量自然都不合法.
+
+然后是麻烦的事情: 函数, 包括lam和fix两种构造.
+
+#{todo 函数的部分还需要考虑怎么写}
+
+### 区域和引用
+
+irinquia里没有特别的区域开始标记: let和elim之类的构造本来就足够作为region标记. 但是有些NLL里同款的经典问题, 必须能够提早结束region才能解决:
+
+```irinquia
+(define (nll-1 [v I32])
+  (let ((vr (.& v)))
+    (use vr)
+    (set! v 0)))
+
+(define (nll-2 [m (HashMap I32 I32)] [k I32])
+  (let (((lease vr) (get m k)))
+    (elim vr
+      ((Some v) (g v))
+      ((None) (insert m k 0)))))
+
+(define (nll-3 [m (HashMap I32 I32)] [k I32])
+  (let (((lease vr) (get m k)))
+    (elim vr
+      ((Some v) v)  ;; 注意这里返回的也是引用
+      ((None) (insert m k 0)))))
+```
+
+演算里这里给个提前结束region的东西其实就可以解决问题. 具体实现上... 考虑到NLL的先例有一大堆麻烦, irinquia只是暴露了popRegion, 并没有做复杂的何时结束region的推导.
+
+#{todo 写完}
 
 ## 行为世界: 签名和袋鼠
 
