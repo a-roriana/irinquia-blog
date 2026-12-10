@@ -216,19 +216,37 @@
           (vec-push! dst (vec-at src i))
           (loop (+ i 1))))))
 
+(define [(trim-trailing-slash [p String]) String]
+  (let loop ((n (str-len p)))
+    (if (and (> n 1) (= (str-at p (- n 1)) 47))
+        (loop (- n 1))
+        (str-sub p 0 n))))
+
+(define [(same-path? [a String] [b String]) Bool]
+  (str= (trim-trailing-slash a) (trim-trailing-slash b)))
+
+(define [(max-dir-depth) Int] 16)
+
 (define [(build-empty) DirState]
   (DirState (vec-new) (vec-new) (empty-state)))
 
-(define #:pub #:row ((Hook)) [(build-dir [cfg Config] [rel String]) DirState]
-  (let ((dir (path-join (. cfg src) rel)))
-    (if (not (dir? dir))
-        (build-empty)
-        (let ((custom (path-join dir "index.irq")))
-          (if (path-exists? custom)
-              (build-custom cfg rel custom)
-              (build-normal cfg rel dir))))))
+(define #:row ((Hook)) [(build-dir-rec [cfg Config] [rel String] [depth Int]) DirState]
+  (if (or (>= depth (max-dir-depth)) (>= (str-len (safe rel)) 200))
+      (begin
+        (eprint (str-concat "blog: max directory depth exceeded at " (str-concat rel "\n")))
+        (build-empty))
+      (let ((dir (path-join (. cfg src) rel)))
+        (if (not (dir? dir))
+            (build-empty)
+            (let ((custom (path-join dir "index.irq")))
+              (if (path-exists? custom)
+                  (build-custom cfg rel custom)
+                  (build-normal-at cfg rel dir depth)))))))
 
-(define #:pub #:row ((Hook)) [(build-normal [cfg Config] [rel String] [dir String]) DirState]
+(define #:pub #:row ((Hook)) [(build-dir [cfg Config] [rel String]) DirState]
+  (build-dir-rec cfg rel 0))
+
+(define #:row ((Hook)) [(build-normal-at [cfg Config] [rel String] [dir String] [depth Int]) DirState]
   (let ((entries (list-dir dir))
         (jdir (job-dir cfg rel))
         (own (: (vec-new) (Vec HookState))))
@@ -249,7 +267,10 @@
                   (vec-push! own (read-state (path-join jdir (str-concat "state." (int->str i)))))
                   (loop (+ i 1)))))
           (remove-rf jdir)
-          (finish-dir cfg rel dir own))))))
+          (finish-dir-at cfg rel dir own depth))))))
+
+(define #:pub #:row ((Hook)) [(build-normal [cfg Config] [rel String] [dir String]) DirState]
+  (build-normal-at cfg rel dir 0))
 
 ;;; Write `job.<i>` for every regular file and return the job count.
 (define [(write-jobs [cfg Config] [rel String] [dir String]
@@ -294,8 +315,8 @@
     (exit 1)))
 
 ;;; After the directory's own files are done: recurse, then run the index hook.
-(define #:row ((Hook)) [(finish-dir [cfg Config] [rel String] [dir String]
-                     [own (Vec HookState)]) DirState]
+(define #:row ((Hook)) [(finish-dir-at [cfg Config] [rel String] [dir String]
+                     [own (Vec HookState)] [depth Int]) DirState]
   (let ((entries (list-dir dir))
         (articles (: (vec-new) (Vec HookState)))
         (catalogs (: (vec-new) (Vec HookState))))
@@ -305,10 +326,11 @@
         (if (>= i (vec-len entries))
             (Unit)
             (let ((full (path-join dir (vec-at entries i))))
-              (if (dir? full)
-                  (let ((sub (build-dir cfg (if (= (str-len rel) 0)
-                                                (vec-at entries i)
-                                                (path-join rel (vec-at entries i))))))
+              (if (and (dir? full) (not (same-path? full (. cfg out))))
+                  (let ((sub (build-dir-rec cfg (if (= (str-len rel) 0)
+                                                    (vec-at entries i)
+                                                    (path-join rel (vec-at entries i)))
+                                            (+ depth 1))))
                     (begin
                       (append-all articles (. sub articles))
                       (vec-push! catalogs (. sub self))

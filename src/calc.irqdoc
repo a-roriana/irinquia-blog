@@ -13,7 +13,7 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 #(define inl #{opname inl})
 #(define inr #{opname inr})
 #(define absurd #{opname absurd})
-#(define (fix f x e) {#{kw fix}#med#f#med#x.#thin#e})
+#(define (efix f x e) {#{kw fix}#med#f#med#x.#thin#e})
 #(define use #{opname use})
 #(define discharged #{opname discharged})
 #(define upper #{opname upper})
@@ -34,8 +34,8 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 
 $$
 #(defsyn {Type} #'({A} {B}) #'(bot {A + B} {A #to B})) \\
-#(defsyn {Value} #'({v} {#{text Name } x} {#{text Expr } e}) #'({x} {#inl v} {#inr v} (elam {x} {e}))) \\
-#(defsyn {Expr} #'({e} {#{text Value } v} {#{text Name } x}) #'({v} (elet {x} {e_1} {e_2}) (app {v_1} {v_2}) (eelim {v} {x_1} {e_1} {x_2} {e_2}) {#absurd v} {#fix v}))
+#(defsyn {Value} #'({v} {#{text Name } f} {#{text Name } x} {#{text Expr } e}) #'({x} {#inl v} {#inr v} (elam {x} {e}) (efix {f} {x} {e}))) \\
+#(defsyn {Expr} #'({e} {#{text Value } v} {#{text Name } x}) #'({v} (elet {x} {e_1} {e_2}) (app {v_1} {v_2}) (eelim {v} {x_1} {e_1} {x_2} {e_2}) {#absurd v}))
 $$
 
 类型规则就是很朴素的STLC:
@@ -60,7 +60,7 @@ $$
 #(defrule {v-fix}
     (: Gamma {f: A #to B} {x: A} |- {e: B})
     ---
-    (: Gamma |-v (fix {f} {x} {e}) {A #to B}))
+    (: Gamma |-v (efix {f} {x} {e}) {A #to B}))
 #(defrule {t-let}
     (: Gamma |- {e_1: A}) (: Gamma {x: A} |- {e_2: B})
     ---
@@ -131,15 +131,15 @@ $$
 #(defrule {v-var}
     {#use(#Delta(x)) = m}
     ---
-    (: Gamma {x: A}; Delta |-v {x: A} -| {#Delta[x := m]}))
+    (: Gamma {x: A} ; Delta |-v {x: A} -| {#Delta[x := m]}))
 #(defrule {t-app}
-    (: {#Gamma_1}; {#Delta_1} |-v {v_1: A #{to (l, u)} B} -| {#Delta_2})
-    (: {#Gamma_2}; {#Delta_2} |-v {v_2: A} -| {#Delta_3})
+    (: Gamma ; {#Delta_1} |-v {v_1: A #{to (l, u)} B} -| {#Delta_2})
+    (: Gamma ; {#Delta_2} |-v {v_2: A} -| {#Delta_3})
     ---
-    (: {#Gamma_1} |- (app {v_1} {v_2}) {B} -| {#Delta_3}))
+    (: Gamma ; {#Delta_1} |- (app {v_1} {v_2}) {B} -| {#Delta_3}))
 #(defrule {t-let}
     (: Gamma ; {#Delta_1} |- {e_1: A} -| {#Delta_2})
-    (: Gamma {x: A}; {#Delta_2} |- {e_2: B} -| {#Delta_3} {x: m})
+    (: Gamma {x: A} ; {#Delta_2} |- {e_2: B} -| {#Delta_3} {x: m})
     {#discharged(m)}
     ---
     (: Gamma ; {#Delta_1} |- (elet {x} {e_1} {e_2}) {B} -| {#Delta_3}))
@@ -185,7 +185,7 @@ $$
 #(defrule {v-lam}
     {#{opname Capture}(#Delta_1, #Delta_{cap}, #Delta_{keep})}
     {#forall y, #Delta_{cap}(y) #not= (0, 0) #to m #lte #Delta_{cap}(y)}
-    (: Gamma {x: A}; {#Delta_{cap}} |- {e: B} -| {#Delta'} {x: m_x})
+    (: Gamma {x: A} ; {#Delta_{cap}} |- {e: B} -| {#Delta'} {x: m_x})
     {#discharged(m_x)} {#discharged(#Delta')}
     ---
     (: Gamma ; {#Delta_1} |-v (elam {x} {e}) {A #{to m} B} -| {#Delta_{keep}}))
@@ -196,7 +196,7 @@ $$
       |- {e: B} -| {#Delta'} {f: m_f} {x: m_x})
     {#discharged(m_x)} {#discharged(#Delta')}
     ---
-    (: Gamma ; {#Delta_1} |-v (fix {f} {x} {e}) {A #{to (l, #omega)} B} -| {#Delta_{keep}}))
+    (: Gamma ; {#Delta_1} |-v (efix {f} {x} {e}) {A #{to (l, #omega)} B} -| {#Delta_{keep}}))
 $$
 
 这里的谓词Capture表示从$#Delta_1$中拆出任意$#Delta_{cap}$, 满足对所有$y#in #Delta_1$, 有$#Delta_{cap}(y) = 0 #land #Delta_{keep}(y) = #Delta_1(y)$, 或者$#Delta_{cap}(y) = #Delta_1(y) #land #Delta_{keep}(y) = #use(#Delta_1(y))$. 就是说$#Delta_{cap}$要么不捕获一个变量的用量(捕获为0), 并给$#Delta_{keep}$留下完整的用量, 要么完整捕获, 借助irinquia的模态的特性, 此时留下的用量正好是使用过一次之后的用量. 这么切剩余用量的好处是完全不需要拆分上下文, 并且捕获算法其实是确定性的.
@@ -209,7 +209,7 @@ $$
   (maybe (use var)))
 ```
 
-这里func的用量下界既可以是0也可以是1, 取决于之后是否有代码帮func履行了下界义务, 或者说决定了var在之后是否还有下界义务. 演算里不希望丢掉这一自由度, 因此不直接决定这一模态. 上界倒是不论如何其实都唯一决定 --- 没有意义把$#omega$的上界捕获成1, 上界是1的捕获完也只能在$#Delta_{keep}$里留下0上界.
+这里func的用量下界既可以是0也可以是1, 取决于之后是否有代码帮func履行了下界义务, 或者说决定了var在之后是否还有下界义务. 演算里不希望丢掉这一自由度, 因此不直接决定这一模态. 上界倒是不论如何其实都唯一决定 --- 没有意义把$#omega$的上界捕获成1, 上界是1的捕获完也只能在$#Delta_{keep}$里留下0上界. 实践里这一部分会在演算里显式给出, 或者让用户手动填个1.
 
 ### 区域和引用
 
