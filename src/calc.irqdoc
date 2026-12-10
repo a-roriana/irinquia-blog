@@ -13,9 +13,11 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 #(define inl #{opname inl})
 #(define inr #{opname inr})
 #(define absurd #{opname absurd})
-#(define fix #{opname fix})
+#(define (fix f x e) {#{kw fix}#med#f#med#x.#thin#e})
 #(define use #{opname use})
 #(define discharged #{opname discharged})
+#(define upper #{opname upper})
+#(define lower #{opname lower})
 #(define tyMod #{opname tyMod})
 #(define error #{opname error})
 #(define (来源请求 a)
@@ -55,6 +57,10 @@ $$
     (: Gamma {x: A} |- {e: B})
     ---
     (: Gamma |-v (elam {x} {e}) {A #to B}))
+#(defrule {v-fix}
+    (: Gamma {f: A #to B} {x: A} |- {e: B})
+    ---
+    (: Gamma |-v (fix {f} {x} {e}) {A #to B}))
 #(defrule {t-let}
     (: Gamma |- {e_1: A}) (: Gamma {x: A} |- {e_2: B})
     ---
@@ -71,10 +77,6 @@ $$
     (: Gamma |-v {v: #bot})
     ---
     (: Gamma |- {#absurd v: A}))
-#(defrule {t-fix}
-    (: Gamma |-v {v: A #to A})
-    ---
-    (: Gamma |- {#fix v: A}))
 $$
 
 (手写rule即使满嘴糖也好麻烦 x_x (吐着白沫超小声bb))
@@ -109,10 +111,11 @@ $$
 (l_1, u_1) #meet (l_2, u_2) = (max(l_1, l_2), min(u_1, u_2)) \\
 (l_1, u_1) #lte (l_2, u_2) = l_2 #lte l_1 #land u_1 #lte u_2 \\
 #(defcases {use} #'({l, 0} error) #'({l, 1} {(0, 0)}) #'({l, #omega} {(0, #omega)})) \\
-#discharged(l, u) = (l = 0)
+#discharged(l, u) = (l = 0) \\
+#lower(l, u) = l, #upper(l, u) = u
 $$
 
-这些个运算可能被用于上下文上, 这里定义上下文里的对应运算就是里面类型的运算的逐点版本, 如果逐点不能平凡定义, i.e. 变量集合不相等或者里头有不一样的类型, 那就认为在这里会报错.
+这些个运算可能被用于上下文里的剩余用量上, 这里定义剩余用量上的对应运算就是里面模态的运算的逐点版本, 如果逐点不能平凡定义, i.e. 变量集合不相等或者上下文里对应的变量类型不一样, 那就认为在这里会报错.
 
 类型的模态计算规则也很朴素:
 
@@ -122,69 +125,95 @@ $$
     #'({A #{to m} B} {m}))
 $$
 
-带了模态的类型判断不再能用一个简单的上下文决定, 而且其实变量在使用的过程中也会改变其剩余模态. 这里选择的是附加模态状态的风格: $#Gamma; #Delta_1 #vdash e: A #dashv #Delta_2$, 表示在上下文$#Gamma$中, $#Delta_1$的剩余用量在求值完$e$后剩余的用量是$#Delta_2$. 这里附加的剩余模态选择的是覆盖所有变量的风格, 对每个变量的初始值就是其类型的模态, 所以多数时候会直接省略不写, 只有在变化的时候才标出来. 于是很多规则都要作点修补, 比较不平凡的有这些:
+带了模态的类型判断不再能用一个简单的上下文决定, 而且其实变量在使用的过程中也会改变其剩余模态. 这里选择的是附加模态状态的风格: $#Gamma; #Delta_1 #vdash e: A #dashv #Delta_2$, 表示在上下文$#Gamma$中, $#Delta_1$的剩余用量在求值完$e$后剩余的用量是$#Delta_2$. 这里附加的剩余模态选择的是覆盖所有变量的风格, 对每个变量的初始值就是其类型的模态, 所以多数时候会直接省略不写, 只有在变化的时候才标出来, 以及不需要复用这个剩余用量变量的时候也可能省略之. 于是很多规则都要作点修补, 不那么平凡而稍微好处理的部分有这些:
 
 $$
 #(defrule {v-var}
     {#use(#Delta(x)) = m}
     ---
-    (: Gamma {x: A}; Delta |-v {x: A} -| Gamma {x: A}; {#Delta[x := m]}))
-#(defrule {t-absurd}
-    (: {#Gamma_1} |-v {v: #bot} -| {#Gamma_2})
-    ---
-    (: {#Gamma_1} |- {#absurd v: A} -| {#Gamma_2}))
+    (: Gamma {x: A}; Delta |-v {x: A} -| {#Delta[x := m]}))
 #(defrule {t-app}
-    (: {#Gamma_1} |-v {v_1: A #{to (l, u)} B} -| {#Gamma_2})
-    (: {#Gamma_2} |-v {v_2: A} -| {#Gamma_3})
+    (: {#Gamma_1}; {#Delta_1} |-v {v_1: A #{to (l, u)} B} -| {#Delta_2})
+    (: {#Gamma_2}; {#Delta_2} |-v {v_2: A} -| {#Delta_3})
     ---
-    (: {#Gamma_1} |- (app {v_1} {v_2}) {B} -| {#Gamma_3}))
+    (: {#Gamma_1} |- (app {v_1} {v_2}) {B} -| {#Delta_3}))
 #(defrule {t-let}
-    (: {#Gamma_1} |- {e_1: A} -| {#Gamma_2})
-    (: {#Gamma_2} {x: A} |- {e_2: B} -| {#Gamma_3} {x: A @ m})
+    (: Gamma ; {#Delta_1} |- {e_1: A} -| {#Delta_2})
+    (: Gamma {x: A}; {#Delta_2} |- {e_2: B} -| {#Delta_3} {x: m})
     {#discharged(m)}
     ---
-    (: {#Gamma_1} |- (elet {x} {e_1} {e_2}) {B} -| {#Gamma_3}))
-#(defrule {t-elim}
-    (: {#Gamma_1} |-v {v: A + B} -| {#Gamma_2})
-    (: {#Gamma_2} {x_1: A} |- {e_1: C} -| {#Gamma_3} {x_1: A @ m_1})
-    (: {#Gamma_2} {x_2: B} |- {e_2: C} -| {#Gamma_4} {x_2: B @ m_2})
-    {#discharged(m_1)} {#discharged(m_2)}
-    ---
-    (: {#Gamma_1} |- (eelim {v} {x_1} {e_1} {x_2} {e_2}) {C} -| {#Gamma_3 #meet #Gamma_4}))
+    (: Gamma ; {#Delta_1} |- (elet {x} {e_1} {e_2}) {B} -| {#Delta_3}))
 $$
 
 容易看出, 在$#use(l, 0) = #error$的情况下, 加上所有类型都不会有$u=0$, 因为不能手写, 从而也不能从推导中得到, $u=0$这种情况其实只会用于变量确实用尽了的情况, 或者蕴含某种错误. 这样会丢掉idris2里用modality表示擦除的好处, 但这算是某种必要代价.
 
-这里elim的选择其实有两种: 强制分支两边上下文相同, 或者现在选择的这种, 取两边上下文的meet. 考虑到所有改变模态上界的操作都会以相同的方式改变模态下界, 而进入elim时显然大家模态都相同, 因此在分支合并时, 会有这么几种情况, 不妨设$l_1 #lte l_2$:
+elim作为分支原语要处理分支结束之后的用量合并:
+
+$$
+#(defrule {t-elim}
+    (: Gamma ; {#Delta_1} |-v {v: A + B} -| {#Delta_2})
+    (: Gamma {x_1: A} ; {#Delta_2} |- {e_1: C} -| {#Delta_3} {x_1: m_1})
+    (: Gamma {x_2: B} ; {#Delta_2} |- {e_2: C} -| {#Delta_4} {x_2: m_2})
+    {#discharged(m_1)} {#discharged(m_2)}
+    ---
+    (: Gamma ; {#Delta_1} |- (eelim {v} {x_1} {e_1} {x_2} {e_2}) {C} -| {#Delta_3 #meet #Delta_4}))
+$$
+
+这里elim的选择其实有两种: 强制分支两边剩余用量相同, 或者现在选择的这种, 取两边剩余用量的meet. 考虑到所有改变模态上界的操作都会以相同的方式改变模态下界, 而进入elim时显然大家模态都相同, 因此在分支合并时, 会有这么几种情况, 不妨设$l_1 #lte l_2$:
 
 - $m_1 = m_2$, $m_1 = (0, 0), m_2 = (0, 1)$, 剩余所有情况下$l_1 = l_2 #implies m_1 = m_2$: 这种情况平凡合法
 - $m_1 = (0, 0), m_2 = (1, 1)$: 此时的meet是$(1, 0)$, 无法使用并且不合法, 实际实现时会有个early error, 演算里会在离开词法作用域时因为不满足discharged的要求而不合法
 - $m_1 = (0, #omega), m_2 = (1, #omega)$: 此时的meet是$(1, #omega)$, 逻辑上没有问题: $m_1$仍然可以被使用, 并且$m_2$所在的分支尚未完成使用的义务
 - 容易验证其他情况下不可能构造出一个初始的$m_0$, 使得$m_1$和$m_2$都从$m_0$可达.
 
-对于absurd, 注意到, 能在这一点上拿到$#bot$本身意味着这一点其实不可达, 那么一个不可达分支也不需要在乎模态代表的义务和限制, 直接全部豁免可以帮助其他分支, 避免留下幽灵义务, 也避免之前已经影响过上下文的运算影响其他分支. 当然实际情况会稍微复杂一点, 这些将会在接下来的行为世界里阐述.
+absurd负责处理$#bot$的爆炸:
+
+$$
+#(defrule {t-absurd}
+    (: {#Gamma_1} |-v {v: #bot} -| Delta)
+    ---
+    (: {#Gamma_1} |- {#absurd v: A} -| {#Delta[#forall x #in #Delta, x := (0, #omega)]}))
+$$
+
+注意到, 能在这一点上拿到$#bot$本身意味着这一点其实不可达, 那么一个不可达分支也不需要在乎模态代表的义务和限制, 直接全部豁免可以帮助其他分支, 避免留下幽灵义务, 也避免之前已经影响过上下文的运算影响其他分支. 当然实际情况会稍微复杂一点, 这些将会在接下来的行为世界里阐述.
 
 在一些情况下可能会约定在必要的时候自动插入absurd来取消这些义务, 避免加入其他复杂的规则, 也保证所有的规则都由语法制导.
 
-还有一个麻烦的事情: 函数. lam的普通函数也需要考虑, fix的情况会稍微简单点, 但其实也有大坑. 函数需要处理的东西大致是这几样: 如何推导捕获集合, 如何通过捕获影响上下文, 以及如何从捕获集合中推出函数自身的模态.
-
-推导捕获集合最简单, 一句话: 就是函数的自由变量列表, 不在当前上下文里则报错. 这是标准的捕获推导语义. 捕获本身被当做使用, 但是在函数内部会继承原本的用量模态.
+还有一个麻烦的事情: 函数. 函数需要处理的东西大致是这几样: 如何推导捕获集合, 如何通过捕获影响上下文, 以及如何从捕获集合中推出函数自身的模态.
 
 $$
 #(defrule {v-lam}
-    {#Gamma_1 = #{opname FV}(e) #setminus #{braced x}}
-    (: {#Gamma_1|_C} {x: A} |- {e: B} -| {#Gamma_2} {x: A @ m_x}) {#discharged(m_x)}
+    {#{opname Capture}(#Delta_1, #Delta_{cap}, #Delta_{keep})}
+    {#forall y, #Delta_{cap}(y) #not= (0, 0) #to m #lte #Delta_{cap}(y)}
+    (: Gamma {x: A}; {#Delta_{cap}} |- {e: B} -| {#Delta'} {x: m_x})
+    {#discharged(m_x)} {#discharged(#Delta')}
     ---
-    (: {#Gamma_1} |-v (elam {x} {e}) {A #{to m} B} -| {#Gamma_2}))
+    (: Gamma ; {#Delta_1} |-v (elam {x} {e}) {A #{to m} B} -| {#Delta_{keep}}))
+#(defrule {v-fix}
+    {#{opname Capture}(#Delta_1, #Delta_{cap}, #Delta_{keep})}
+    {#forall y, #Delta_{cap}(y) #not= (0, 0) #to (l, #omega) #lte #Delta_{cap}(y)}
+    (: Gamma {f: A #{to (0, #omega)} B} {x: A} ; {#Delta_{cap}} {f: (0, #omega)} {x: #tyMod(A)}
+      |- {e: B} -| {#Delta'} {f: m_f} {x: m_x})
+    {#discharged(m_x)} {#discharged(#Delta')}
+    ---
+    (: Gamma ; {#Delta_1} |-v (fix {f} {x} {e}) {A #{to (l, #omega)} B} -| {#Delta_{keep}}))
 $$
 
-这里$#Gamma|_C$表示取$#Gamma$这一上下文中变量属于$C$的部分, 不过要求$C#subseteq#Gamma$.
+这里的谓词Capture表示从$#Delta_1$中拆出任意$#Delta_{cap}$, 满足对所有$y#in #Delta_1$, 有$#Delta_{cap}(y) = 0 #land #Delta_{keep}(y) = #Delta_1(y)$, 或者$#Delta_{cap}(y) = #Delta_1(y) #land #Delta_{keep}(y) = #use(#Delta_1(y))$. 就是说$#Delta_{cap}$要么不捕获一个变量的用量(捕获为0), 并给$#Delta_{keep}$留下完整的用量, 要么完整捕获, 借助irinquia的模态的特性, 此时留下的用量正好是使用过一次之后的用量. 这么切剩余用量的好处是完全不需要拆分上下文, 并且捕获算法其实是确定性的.
 
-#{todo 函数的部分还需要考虑怎么写}
+函数的模态$m$并不直接由类型推导唯一确定, 这是刻意的, 考虑这种情况:
+
+```irinquia
+(let ((var (mk-usage-1-omega))
+      (func (lambda () (use var))))
+  (maybe (use var)))
+```
+
+这里func的用量下界既可以是0也可以是1, 取决于之后是否有代码帮func履行了下界义务, 或者说决定了var在之后是否还有下界义务. 演算里不希望丢掉这一自由度, 因此不直接决定这一模态. 上界倒是不论如何其实都唯一决定 --- 没有意义把$#omega$的上界捕获成1, 上界是1的捕获完也只能在$#Delta_{keep}$里留下0上界.
 
 ### 区域和引用
 
-irinquia里没有特别的区域开始标记: let和elim之类的构造本来就足够作为region标记. 但是有些NLL里同款的经典问题, 必须能够提早结束region才能解决:
+irinquia里没有特别的区域开始标记: let和elim之类的构造本来就足够作为区域标记. 但是有些NLL里同款的经典问题, 必须能够提早结束区域才能解决:
 
 ```irinquia
 (define (nll-1 [v I32])
@@ -205,15 +234,19 @@ irinquia里没有特别的区域开始标记: let和elim之类的构造本来就
       ((None) (insert m k 0)))))
 ```
 
-演算里这里给个提前结束region的东西其实就可以解决问题. 具体实现上... 考虑到NLL的先例有一大堆麻烦, irinquia只是暴露了popRegion, 并没有做复杂的何时结束region的推导. nll-3遇到的问题会更大一点, 直接解决需要更精细的生命周期管理, 按对象来源追踪. 这会引来更大的麻烦. 所以irinquia其实会使用另一套API, 在下面的行为世界里介绍.
+演算里这里给个提前结束区域的东西其实就可以解决问题. 具体实现上... 考虑到NLL的先例有一大堆麻烦, irinquia只是暴露了popRegion, 并没有做复杂的何时结束区域的推导. nll-3遇到的问题会更大一点, 直接解决需要更精细的生命周期管理, 按对象来源追踪. 这会引来更大的麻烦. 所以irinquia其实会使用另一套API, 在下面的行为世界里介绍.
 
-数学上, irinquia的region系统是一种模态, 需要
+数学上, irinquia的区域系统是一种模态, 需要
 
 #{todo 写完}
 
 ## 行为世界: 签名和袋鼠
 
 ## ~~两大世界体系的对话~~
+
+## 泛型
+
+囿于native的限制, irinquia只做一阶泛型. 想要高阶泛型可以去隔壁gc/image世界加拓展: 那里的限制比较稀薄, 也不很查具体挡住泛型的这些东西. 当然除了native不好单态化/栈上直接传值之外, 高阶泛型还有一堆问题, 比如region天然子类型所以直接吃soundness问题, 以及类型推导不可判定, 让很多就是为了类型推导做出的语言妥协非常尴尬.
 
 ## 细节, 和脏东西
 
