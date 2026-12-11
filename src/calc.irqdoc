@@ -16,6 +16,7 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 #(define (efix f x e) {#{kw fix}#med#f#med#x.#thin#e})
 #(define use #{opname use})
 #(define discharged #{opname discharged})
+#(define Capture #{opname Capture})
 #(define upper #{opname upper})
 #(define lower #{opname lower})
 #(define tyMod #{opname tyMod})
@@ -98,7 +99,7 @@ irinquia的模态和相关想法源于granule的模态系统, 但这种用纯模
 制/必须传线性token), 以及会限制灵活和简单的类型推导. 所以irinquia的引用切成了更简单的内置ref类型和区域系统, 代价是需要有
 个特权的ref类型, 以及引用/值的区别不能代数化.
 
-### 模态和剩余上下文
+### 用量模态和剩余上下文
 
 irinquia的模态选择了类型内生的风格, 主要原因是irinquia目前只关心用量模态, 而工程直觉上用量模态就是类型自己的本征属性; 也
 有一点审美私货: 反正没标模态的类型也得有一套规则, 那何不直接让所有类型都有模态呢?
@@ -108,7 +109,7 @@ irinquia的演算里仅有的用量模态是 $\{0, 1\} #times \{0, 1, #omega\}$,
 有这么几个定义起来很无趣的运算, 同时得加一条类型规则:
 
 $$
-(l_1, u_1) #meet (l_2, u_2) = (max(l_1, l_2), min(u_1, u_2)) \\
+(l_1, u_1) #meet (l_2, u_2) = (#max(l_1, l_2), #min(u_1, u_2)) \\
 (l_1, u_1) #lte (l_2, u_2) = l_2 #lte l_1 #land u_1 #lte u_2 \\
 #(defcases {use} #'({l, 0} error) #'({l, 1} {(0, 0)}) #'({l, #omega} {(0, #omega)})) \\
 #discharged(l, u) = (l = 0) \\
@@ -183,23 +184,27 @@ $$
 
 $$
 #(defrule {v-lam}
-    {#{opname Capture}(#Delta_1, #Delta_{cap}, #Delta_{keep})}
-    {#forall y, #Delta_{cap}(y) #not= (0, 0) #to m #lte #Delta_{cap}(y)}
+    {#Capture(m, #Delta_1, #Delta_{cap}, #Delta_{keep})}
     (: Gamma {x: A} ; {#Delta_{cap}} |- {e: B} -| {#Delta'} {x: m_x})
-    {#discharged(m_x)} {#discharged(#Delta')}
+    {#discharged(m_x)} {#discharged(#Delta')} {#upper(m) #not= 0}
     ---
     (: Gamma ; {#Delta_1} |-v (elam {x} {e}) {A #{to m} B} -| {#Delta_{keep}}))
 #(defrule {v-fix}
-    {#{opname Capture}(#Delta_1, #Delta_{cap}, #Delta_{keep})}
-    {#forall y, #Delta_{cap}(y) #not= (0, 0) #to (l, #omega) #lte #Delta_{cap}(y)}
-    (: Gamma {f: A #{to (0, #omega)} B} {x: A} ; {#Delta_{cap}} {f: (0, #omega)} {x: #tyMod(A)}
-      |- {e: B} -| {#Delta'} {f: m_f} {x: m_x})
+    {#Capture((l, #omega), #Delta_1, #Delta_{cap}, #Delta_{keep})}
+    (: Gamma {f: A #{to (0, #omega)} B} {x: A} ; {#Delta_{cap}} |- {e: B} -| {#Delta'} {f: m_f} {x: m_x})
     {#discharged(m_x)} {#discharged(#Delta')}
     ---
     (: Gamma ; {#Delta_1} |-v (efix {f} {x} {e}) {A #{to (l, #omega)} B} -| {#Delta_{keep}}))
 $$
 
-这里的谓词Capture表示从$#Delta_1$中拆出任意$#Delta_{cap}$, 满足对所有$y#in #Delta_1$, 有$#Delta_{cap}(y) = 0 #land #Delta_{keep}(y) = #Delta_1(y)$, 或者$#Delta_{cap}(y) = #Delta_1(y) #land #Delta_{keep}(y) = #use(#Delta_1(y))$. 就是说$#Delta_{cap}$要么不捕获一个变量的用量(捕获为0), 并给$#Delta_{keep}$留下完整的用量, 要么完整捕获, 借助irinquia的模态的特性, 此时留下的用量正好是使用过一次之后的用量. 这么切剩余用量的好处是完全不需要拆分上下文, 并且捕获算法其实是确定性的.
+这里的谓词Capture的定义就是单纯的约束切分出来的用量:
+
+$$
+#Capture(m, #Delta_1, #Delta_{cap}, #Delta_{keep}) = #forall y#in#Delta_1, \\
+    #Delta_1(y) = #Delta_{cap}(y) #cdot m + #Delta_{keep}(y)
+$$
+
+即, 切分出来的所有用量必须等于原始的用量, 而cap部分由于捕获的函数有$m$的用量, 所以乘$m$才是总用量, 这里模态的加法和乘法就是逐点按整数规则运算. 对于没有标注的部分, 这里约定用量默认在$#Delta_{cap}$里取得使$e$里的使用合法, i.e. 取所有路径的和的最小值, 虽然这一约定未必会用到. 这里也同时约定不管出于什么情况, 闭包里用过的变量就算是其捕获, 不论实际捕获了何种用量: 考虑`(absurd (some-bot)) (use y)`这样的代码, `y`捕获到的用量完全可以就是0.
 
 函数的模态$m$并不直接由类型推导唯一确定, 这是刻意的, 考虑这种情况:
 
@@ -210,6 +215,8 @@ $$
 ```
 
 这里func的用量下界既可以是0也可以是1, 取决于之后是否有代码帮func履行了下界义务, 或者说决定了var在之后是否还有下界义务. 演算里不希望丢掉这一自由度, 因此不直接决定这一模态. 上界倒是不论如何其实都唯一决定 --- 没有意义把$#omega$的上界捕获成1, 上界是1的捕获完也只能在$#Delta_{keep}$里留下0上界. 实践里这一部分会在演算里显式给出, 或者让用户手动填个1.
+
+fix的部分和lam基本一致, 区别在于函数的上界固定是$#omega$, 毕竟这个函数是用前件里的$e$拼出来的, 而且是前件里的$f$, 在调用时天然会被调用者用一次, 然后出现在参数里一次, 因此必须有$#omega$的上界. 而规则里$f$下界是0也很显然: 下界的义务最多是1, 而调用时已经使用过了, 所以必然是0.
 
 ### 区域和引用
 
@@ -236,7 +243,7 @@ irinquia里没有特别的区域开始标记: let和elim之类的构造本来就
 
 演算里这里给个提前结束区域的东西其实就可以解决问题. 具体实现上... 考虑到NLL的先例有一大堆麻烦, irinquia只是暴露了popRegion, 并没有做复杂的何时结束区域的推导. nll-3遇到的问题会更大一点, 直接解决需要更精细的生命周期管理, 按对象来源追踪. 这会引来更大的麻烦. 所以irinquia其实会使用另一套API, 在下面的行为世界里介绍.
 
-数学上, irinquia的区域系统是一种模态, 需要
+数学上, irinquia的区域系统也是一种模态, 带一个区域栈来管理.
 
 #{todo 写完}
 
