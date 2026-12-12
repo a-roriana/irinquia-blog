@@ -60,34 +60,52 @@
             (mk-call "resolve" args)))
         name)))
 
+(define [(cases-op-mode? [sx SExpr]) Bool]
+  (elim sx
+    ((SSym nm) (str= nm "#:op"))
+    ((SStr t) #f)
+    ((SEllipsis) #f)
+    ((SDoc ns) #f)
+    ((SList items) #f)
+    ((SQuote items) #f)))
+
 ;;; `(defcases name '(pat1 rhs1) ...)` -> `(items (sp lhs1 "=" rhs1) ...)`:
 ;;; side-by-side clauses that wrap only when the line is full.
+;;; `(defcases #:op clause ...)` renders each `'(lhs rhs)` pair as `(sp lhs "=" rhs)`
+;;; and passes non-pair arguments (such as `{lhs = rhs}`) directly as a case item.
 (define [(elab-defcases [args (Vec SExpr)]) ElabResult]
   (let ((n (vec-len args)))
     (if (< n 2)
         (ElabTo (SList (vec-new)))
-        (let ((fn-sx (cases-fn-expr (vec-at args 0)))
+        (let ((op-mode (cases-op-mode? (vec-at args 0)))
+              (fn-sx (cases-fn-expr (vec-at args 0)))
               (out (: (vec-new) (Vec SExpr))))
           (begin
             (let loop ((i 1))
               (if (>= i n)
                   (Unit)
-                  (let ((items (cases-clause-items (vec-at args i))))
-                    (begin
-                      (if (>= (vec-len items) 2)
-                          (let ((lhs-nodes (: (vec-new) (Vec DocNode)))
-                                (clause (: (vec-new) (Vec SExpr))))
-                            (begin
-                              (vec-push! lhs-nodes (DNEval fn-sx))
-                              (vec-push! lhs-nodes (DNText "("))
-                              (vec-push! lhs-nodes (DNEval (vec-at items 0)))
-                              (vec-push! lhs-nodes (DNText ")"))
-                              (vec-push! clause (SDoc lhs-nodes))
-                              (vec-push! clause (SStr "="))
-                              (vec-push! clause (vec-at items 1))
-                              (vec-push! out (mk-call "sp" clause))))
-                          (Unit))
-                      (loop (+ i 1))))))
+                  (let ((arg (vec-at args i)))
+                    (let ((items (cases-clause-items arg)))
+                      (begin
+                        (if (>= (vec-len items) 2)
+                            (let ((clause (: (vec-new) (Vec SExpr))))
+                              (begin
+                                (if op-mode
+                                    (vec-push! clause (vec-at items 0))
+                                    (let ((lhs-nodes (: (vec-new) (Vec DocNode))))
+                                      (begin
+                                        (vec-push! lhs-nodes (DNEval fn-sx))
+                                        (vec-push! lhs-nodes (DNText "("))
+                                        (vec-push! lhs-nodes (DNEval (vec-at items 0)))
+                                        (vec-push! lhs-nodes (DNText ")"))
+                                        (vec-push! clause (SDoc lhs-nodes)))))
+                                (vec-push! clause (SStr "="))
+                                (vec-push! clause (vec-at items 1))
+                                (vec-push! out (mk-call "sp" clause))))
+                            (if op-mode
+                                (vec-push! out arg)
+                                (Unit)))
+                        (loop (+ i 1)))))))
             (if (< (vec-len out) 1)
                 (ElabTo (SList (vec-new)))
                 (ElabTo (mk-call "items" out))))))))

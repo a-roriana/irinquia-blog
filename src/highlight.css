@@ -3,16 +3,17 @@
  * tokenizes Lisp-family blocks into them.  Colours are drawn from the
  * parchment/sakura palette in style.css and follow the light/dark theme. */
 
+/* Every colour is >= 4.5:1 (WCAG AA) on --code-bg in both themes. */
 :root {
   --hl-kw: #a8416f;      /* special forms */
   --hl-fu: #2f6d9a;      /* call heads */
   --hl-dt: #8a5a1e;      /* types */
-  --hl-st: #4d7f3f;      /* strings */
-  --hl-num: #b0562a;     /* numbers */
-  --hl-co: #a39383;      /* comments */
+  --hl-st: #447338;      /* strings */
+  --hl-num: #a04e22;     /* numbers */
+  --hl-co: #78695e;      /* comments */
   --hl-at: #7a5fa8;      /* #:keywords */
-  --hl-cn: #c0492f;      /* #t #f */
-  --hl-op: #a5978a;      /* misc punctuation */
+  --hl-cn: #b3402a;      /* #t #f */
+  --hl-op: #78695e;      /* misc punctuation */
   --hl-er: #cf2e2e;
 }
 
@@ -23,10 +24,10 @@
     --hl-dt: #e2bd72;
     --hl-st: #a6d38f;
     --hl-num: #f0a77c;
-    --hl-co: #86786d;
+    --hl-co: #9a8c80;
     --hl-at: #c3b0ee;
     --hl-cn: #f08a74;
-    --hl-op: #8a7d72;
+    --hl-op: #9a8c80;
     --hl-er: #ff7b7b;
   }
 }
@@ -37,10 +38,10 @@
   --hl-dt: #e2bd72;
   --hl-st: #a6d38f;
   --hl-num: #f0a77c;
-  --hl-co: #86786d;
+  --hl-co: #9a8c80;
   --hl-at: #c3b0ee;
   --hl-cn: #f08a74;
-  --hl-op: #8a7d72;
+  --hl-op: #9a8c80;
   --hl-er: #ff7b7b;
 }
 

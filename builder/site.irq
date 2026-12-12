@@ -404,41 +404,82 @@
 (define [(builder-dir [script String]) String]
   (path-join (path-dirname (path-dirname script)) "builder"))
 
+(define [(dir-has-newer-irq? [dir String] [bin-mt Int]) Bool]
+  (if (not (dir? dir))
+      #f
+      (let ((entries (list-dir dir)))
+        (let loop ((i 0))
+          (if (>= i (vec-len entries))
+              #f
+              (let ((full (path-join dir (vec-at entries i))))
+                (if (dir? full)
+                    (if (dir-has-newer-irq? full bin-mt) #t (loop (+ i 1)))
+                    (if (and (file? full)
+                             (str-suffix? (vec-at entries i) ".irq")
+                             (> (file-mtime full) bin-mt))
+                        #t
+                        (loop (+ i 1))))))))))
+
+(define [(hook-stale? [bin String] [script String] [irq String]) Bool]
+  (if (not (path-exists? bin))
+      #t
+      (let ((bin-mt (file-mtime bin))
+            (bdir (builder-dir script))
+            (rto (: (env "IRQ_RUNTIME_O") String)))
+        (or (> (file-mtime script) bin-mt)
+            (dir-has-newer-irq? bdir bin-mt)
+            (let ((vocab (path-join (path-dirname bdir) "vocab.irq")))
+              (and (path-exists? vocab) (> (file-mtime vocab) bin-mt)))
+            (dir-has-newer-irq? (doc-dir) bin-mt)
+            (and (> (str-len rto) 0) (path-exists? rto) (> (file-mtime rto) bin-mt))
+            (and (path-exists? irq) (> (file-mtime irq) bin-mt))))))
+
+(define [(compile-custom [bin String] [script String] [irq String]) Unit]
+  (let ((cmd (str-concat "IRQ_LD_EXTRA='-lpthread' "
+                (str-concat irq
+                  (str-concat " " (str-concat (qarg script)
+                    (str-concat " --build -o " (str-concat (qarg bin)
+                      (str-concat " -M doc=" (str-concat (doc-dir)
+                        (str-concat " -M builder=" (builder-dir script))))))))))))
+    (if (= (sh cmd) 0)
+        (Unit)
+        (begin
+          (remove-rf bin)
+          (eprint "blog: cannot compile index.irq\n")
+          (exit 1)))))
+
 (define [(build-custom [cfg Config] [rel String] [script String]) DirState]
-  (let ((work (path-join (. cfg out) (path-join ".irq-builder" (str-concat "ext-" (safe rel)))))
-        (bin (path-join (path-join (. cfg out) (path-join ".irq-builder" (str-concat "ext-" (safe rel)))) "hook.bin"))
-        (statefile (path-join work "hook.state"))
+  (let ((hooks-dir (path-join (. cfg out) (path-join ".irq-builder" "hooks")))
+        (tag (str-concat "ext-" (safe rel)))
         (src-dir (path-join (. cfg src) rel))
         (out-dir (path-join (. cfg out) rel))
         (irq (: (if (= (str-len (env "IRQ")) 0) "irq" (env "IRQ")) String)))
-    (begin
-      (mkdir-p work)
-      (let ((cmd (str-concat "IRQ_LD_EXTRA='-lpthread' "
-                    (str-concat irq
-                      (str-concat " " (str-concat (qarg script)
-                        (str-concat " --build -o " (str-concat (qarg bin)
-                          (str-concat " -M doc=" (str-concat (doc-dir)
-                            (str-concat " -M builder=" (builder-dir script))))))))))))
-        (if (= (sh cmd) 0)
-            (let ((args (: (vec-new) (Vec String))))
-              (begin
-                (vec-push! args src-dir)
-                (vec-push! args out-dir)
-                (vec-push! args statefile)
-                (vec-push! args (int->str (. cfg jobs)))
-                (vec-push! args (if (. cfg force) "1" "0"))
-                (vec-push! args (if (. cfg index) "1" "0"))
-                (vec-push! args rel)
-                (let ((cmd2 (str-concat (qarg bin) (str-concat " " (qjoin args)))))
-                  (if (= (sh cmd2) 0)
-                      (let ((state (if (path-exists? statefile) (read-text statefile) "")))
-                        (begin
-                          (remove-rf work)
-                          (dirstate-from-text state)))
-                      (begin (eprint "blog: index.irq failed\n") (exit 1))))))
-            (begin
-              (eprint "blog: cannot compile index.irq\n")
-              (exit 1)))))))
+    (let ((bin (path-join hooks-dir (str-concat tag ".bin")))
+          (statefile (path-join hooks-dir (str-concat tag ".state"))))
+      (begin
+        (mkdir-p hooks-dir)
+        (if (hook-stale? bin script irq)
+            (compile-custom bin script irq)
+            (Unit))
+        (let ((args (: (vec-new) (Vec String))))
+          (begin
+            (vec-push! args src-dir)
+            (vec-push! args out-dir)
+            (vec-push! args statefile)
+            (vec-push! args (int->str (. cfg jobs)))
+            (vec-push! args (if (. cfg force) "1" "0"))
+            (vec-push! args (if (. cfg index) "1" "0"))
+            (vec-push! args rel)
+            (let ((cmd2 (str-concat (qarg bin) (str-concat " " (qjoin args)))))
+              (if (= (sh cmd2) 0)
+                  (let ((state (if (path-exists? statefile) (read-text statefile) "")))
+                    (begin
+                      (remove-rf statefile)
+                      (dirstate-from-text state)))
+                  (begin
+                    (remove-rf statefile)
+                    (eprint "blog: index.irq failed\n")
+                    (exit 1))))))))))
 
 (define #:pub [(write-timestamps [out String] [articles (Vec HookState)]) Unit]
   (let ((parts (: (vec-new) (Vec String))))

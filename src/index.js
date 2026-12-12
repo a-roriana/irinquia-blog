@@ -52,9 +52,12 @@ function applyTheme() {
 function updateThemeButton() {
   if (!themeButton) return;
   const next = effectiveTheme() === "dark" ? "light" : "dark";
-  themeButton.textContent = `(theme '${next})`;
-  themeButton.setAttribute("aria-label", `Switch to ${next} theme`);
-  themeButton.title = `Switch to the ${next} theme`;
+  const visible = `(theme '${next})`;
+  const hint = next === "dark" ? "切换到深色主题" : "切换到浅色主题";
+  themeButton.textContent = visible;
+  // WCAG 2.5.3 (label in name): the accessible name starts with the visible text.
+  themeButton.setAttribute("aria-label", `${visible} ${hint}`);
+  themeButton.title = hint;
 }
 
 function toggleTheme() {
@@ -88,6 +91,31 @@ function initTheme() {
 // Apply a stored preference as early as the script runs (before first paint
 // of anything below the fold).
 applyTheme();
+
+/* --- live region ---------------------------------------------------------- */
+
+// One visually hidden `role="status"` node, shared by every transient message
+// (copy feedback, ...).  It must exist before its text changes, so boot()
+// creates it up front.
+let liveRegion = null;
+
+function ensureLiveRegion() {
+  if (liveRegion) return liveRegion;
+  liveRegion = document.createElement("div");
+  liveRegion.className = "visually-hidden";
+  liveRegion.setAttribute("role", "status");
+  liveRegion.setAttribute("aria-live", "polite");
+  liveRegion.setAttribute("aria-atomic", "true");
+  document.body.appendChild(liveRegion);
+  return liveRegion;
+}
+
+function announce(text) {
+  const region = ensureLiveRegion();
+  // clear first so that repeating the same message is announced again
+  region.textContent = "";
+  setTimeout(() => { region.textContent = text; }, 60);
+}
 
 /* --- REPL prompt colouring ------------------------------------------------ */
 
@@ -322,9 +350,10 @@ function addCopyButton(box, code, lang) {
   btn.textContent = "(copy)";
   btn.setAttribute("aria-label", "Copy code to clipboard");
   let timer = 0;
-  const flash = (state, label) => {
+  const flash = (state, label, spoken) => {
     btn.dataset.state = state;
     btn.textContent = label;
+    announce(spoken);
     clearTimeout(timer);
     timer = setTimeout(() => {
       delete btn.dataset.state;
@@ -337,8 +366,8 @@ function addCopyButton(box, code, lang) {
       ? Array.from(lines, (l) => l.textContent).join("\n")
       : code.textContent || "";
     copyText(text).then(
-      () => flash("copied", "(copied!)"),
-      () => flash("failed", "(failed)"),
+      () => flash("copied", "(copied!)", "代码已复制到剪贴板"),
+      () => flash("failed", "(failed)", "复制失败"),
     );
   });
   tools.appendChild(btn);
@@ -383,6 +412,51 @@ function renderMath() {
   });
 }
 
+/* --- scrollable regions --------------------------------------------------- */
+
+// Wide code / formulas / tables scroll sideways.  A scroll container that
+// overflows must be reachable from the keyboard, so it gets `tabindex="0"`
+// and a name -- but only while it really overflows (re-checked on resize and
+// once fonts have loaded), to avoid pointless tab stops.
+const SCROLL_SELECTOR =
+  "pre.sourceCode, .math-block, .math.display, .rule-concl, .bnf-lhs, .table-wrap";
+
+function scrollLabel(el) {
+  if (el.matches("pre.sourceCode")) return "代码（可横向滚动）";
+  if (el.matches(".table-wrap")) return "表格（可横向滚动）";
+  return "公式（可横向滚动）";
+}
+
+function updateScrollRegions() {
+  document.querySelectorAll(SCROLL_SELECTOR).forEach((el) => {
+    const overflowing = el.scrollWidth > el.clientWidth + 1;
+    const ours = el.dataset.scrollRegion === "1";
+    if (overflowing && !ours && !el.hasAttribute("tabindex")) {
+      el.dataset.scrollRegion = "1";
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("role", "region");
+      el.setAttribute("aria-label", scrollLabel(el));
+    } else if (!overflowing && ours) {
+      delete el.dataset.scrollRegion;
+      el.removeAttribute("tabindex");
+      el.removeAttribute("role");
+      el.removeAttribute("aria-label");
+    }
+  });
+}
+
+function initScrollRegions() {
+  updateScrollRegions();
+  let frame = 0;
+  window.addEventListener("resize", () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(updateScrollRegions);
+  });
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(updateScrollRegions);
+  }
+}
+
 /* --- index paging --------------------------------------------------------- */
 
 function indexUrl(kind, n) {
@@ -399,6 +473,7 @@ function note(text, cls) {
 function showNote(state, text, cls) {
   if (!indexBox) return null;
   indexBox.dataset.state = state;
+  indexBox.setAttribute("aria-busy", state === "loading" ? "true" : "false");
   indexBox.textContent = "";
   const el = note(text, cls);
   indexBox.appendChild(el);
@@ -407,7 +482,10 @@ function showNote(state, text, cls) {
 
 function updatePager() {
   if (indexHint) {
-    indexHint.innerHTML = `${indexNow} <span class="repl-quote">#:in</span> ${indexMax}`;
+    // the visual `1 #:in 5` is cryptic aloud: hide it, read a plain sentence
+    indexHint.innerHTML =
+      `<span aria-hidden="true">${indexNow} <span class="repl-quote">#:in</span> ${indexMax}</span>` +
+      `<span class="visually-hidden">第 ${indexNow} 页，共 ${indexMax} 页</span>`;
   }
   document.querySelectorAll("button.page-control").forEach((b) => {
     const act = b.getAttribute("onclick") || "";
@@ -425,6 +503,7 @@ function updateIndex() {
   }
   const token = ++indexToken;
   indexBox.dataset.state = "loading";
+  indexBox.setAttribute("aria-busy", "true");
   const retry = () => updateIndex();
   fetch(indexUrl(indexType, indexNow))
     .then((res) => {
@@ -439,6 +518,7 @@ function updateIndex() {
       }
       indexBox.dataset.state = "ready";
       indexBox.innerHTML = text;
+      indexBox.setAttribute("aria-busy", "false");
     })
     .catch(() => {
       if (token !== indexToken) return;
@@ -485,6 +565,9 @@ function initIndexContent() {
   indexBox = document.getElementById("index-content");
   indexHint = document.getElementById("temp-index-hint");
   if (!indexBox) return;
+  // announce page changes / loading notes politely (the notes live inside it)
+  indexBox.setAttribute("aria-live", "polite");
+  indexBox.setAttribute("aria-relevant", "additions text");
   const token = ++indexToken;
   showNote("loading", "; loading", "is-loading");
   fetch(`${indexRoot}${indexType}.count.txt`)
@@ -506,6 +589,9 @@ function initIndexContent() {
 function initIndex() {
   controls.index = document.getElementById("control-set-to-index");
   controls.catalog = document.getElementById("control-set-to-catalog");
+  document.querySelectorAll("button.page-control").forEach((b) => {
+    b.setAttribute("aria-controls", "index-content");
+  });
   Object.keys(controls).forEach((k) => {
     if (controls[k]) controls[k].setAttribute("aria-pressed", "false");
   });
@@ -519,11 +605,13 @@ function initIndex() {
 /* --- boot ----------------------------------------------------------------- */
 
 function boot() {
+  ensureLiveRegion();
   initTheme();
   initRepl();
   initToc();
   initCode();
   renderMath();
+  initScrollRegions();
   if (document.getElementById("index-content")) initIndex();
 }
 

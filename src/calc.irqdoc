@@ -10,6 +10,8 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 #(define (elam x e) {#{sym lambda} #x.#thin#e})
 #(define (elet x e1 e2) {#{kw let}#med#x = #e1#med#{kw in}#med#e2})
 #(define (eelim v x1 e1 x2 e2) {#{kw elim}#(paren {#v;#med#x1.#thin#e1;#med#x2.#thin#e2})})
+#(define (eseq e1 e2) {#e1#med;#med#e2})
+#(define unit #{kw unit})
 #(define inl #{opname inl})
 #(define inr #{opname inr})
 #(define absurd #{opname absurd})
@@ -21,6 +23,7 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 #(define lower #{opname lower})
 #(define tyMod #{opname tyMod})
 #(define error #{opname error})
+#(define popRegion #{opname popRegion})
 #(define (来源请求 a)
     (span #:class "citation-needed"
         a
@@ -34,14 +37,17 @@ irinquia的演算是很简单的按值调用ANF, 加上必要的模态, 区域, 
 基础演算就是标准的ANF, 这里省略了那些好补全而不影响下面介绍演算的部分:
 
 $$
-#(defsyn {Type} #'({A} {B}) #'(bot {A + B} {A #to B})) \\
-#(defsyn {Value} #'({v} {#{text Name } f} {#{text Name } x} {#{text Expr } e}) #'({x} {#inl v} {#inr v} (elam {x} {e}) (efix {f} {x} {e}))) \\
-#(defsyn {Expr} #'({e} {#{text Value } v} {#{text Name } x}) #'({v} (elet {x} {e_1} {e_2}) (app {v_1} {v_2}) (eelim {v} {x_1} {e_1} {x_2} {e_2}) {#absurd v}))
+#(defsyn {Type} #'({A} {B}) #'(top bot {A + B} {A #to B})) \\
+#(defsyn {Value} #'({v} {#{text Name } f} {#{text Name } x} {#{text Expr } e}) #'({x} unit {#inl v} {#inr v} (elam {x} {e}) (efix {f} {x} {e}))) \\
+#(defsyn {Expr} #'({e} {#{text Value } v} {#{text Name } x}) #'({v} (eseq {e_1} {e_2}) (elet {x} {e_1} {e_2}) (app {v_1} {v_2}) (eelim {v} {x_1} {e_1} {x_2} {e_2}) {#absurd v}))
 $$
 
 类型规则就是很朴素的STLC:
 
 $$
+#(defrule {v-unit}
+    ---
+    (: Gamma |-v unit top))
 #(defrule {v-var}
     {x: A #in #Gamma}
     ---
@@ -62,6 +68,11 @@ $$
     (: Gamma {f: A #to B} {x: A} |- {e: B})
     ---
     (: Gamma |-v (efix {f} {x} {e}) {A #to B}))
+#(defrule {t-seq}
+    (: Gamma |- {e_1: #top})
+    (: Gamma |- {e_2: A})
+    ---
+    (: Gamma |- (eseq {e_1} {e_2}) {A}))
 #(defrule {t-let}
     (: Gamma |- {e_1: A}) (: Gamma {x: A} |- {e_2: B})
     ---
@@ -99,6 +110,8 @@ irinquia的模态和相关想法源于granule的模态系统, 但这种用纯模
 制/必须传线性token), 以及会限制灵活和简单的类型推导. 所以irinquia的引用切成了更简单的内置ref类型和区域系统, 代价是需要有
 个特权的ref类型, 以及引用/值的区别不能代数化.
 
+函数类型箭头上会带相应的用量和区域, 省略其中一个或者全部省略的时候表示这里不用关心被省略的那个, 至于具体省略的是哪个... 全靠变量名dwim, 遵循前人的传统.
+
 ### 用量模态和剩余上下文
 
 irinquia的模态选择了类型内生的风格, 主要原因是irinquia目前只关心用量模态, 而工程直觉上用量模态就是类型自己的本征属性; 也
@@ -106,11 +119,12 @@ irinquia的模态选择了类型内生的风格, 主要原因是irinquia目前�
 
 irinquia的演算里仅有的用量模态是 $\{0, 1\} #times \{0, 1, #omega\}$, 分别表示用量的下界与上界: 是否必须使用, 还能使用几次. $(1, 0)$ 这个奇怪用量保留不仅为了对称性, 更重要的是有别的机制能用到.
 
-有这么几个定义起来很无趣的运算, 同时得加一条类型规则:
+有这么几个定义起来很无趣的运算, 不全的部分说明剩下来的部分是标准整数运算:
 
 $$
 (l_1, u_1) #meet (l_2, u_2) = (#max(l_1, l_2), #min(u_1, u_2)) \\
-(l_1, u_1) #lte (l_2, u_2) = l_2 #lte l_1 #land u_1 #lte u_2 \\
+#(defcases #:op {0#cdot#omega = 0} {1#cdot#omega=#omega#cdot#omega=#omega}) \\
+#(defcases #:op {1+1=#omega} {u+#omega=#omega}) \\
 #(defcases {use} #'({l, 0} error) #'({l, 1} {(0, 0)}) #'({l, #omega} {(0, #omega)})) \\
 #discharged(l, u) = (l = 0) \\
 #lower(l, u) = l, #upper(l, u) = u
@@ -122,7 +136,8 @@ $$
 
 $$
 #(defcases {tyMod}
-    #'({#bot} {(0, #omega)}) #'({A + B} {#tyMod(A) #meet #tyMod(B)})
+    #'(top {(0, #omega)}) #'(bot {(0, #omega)})
+    #'({A + B} {#tyMod(A) #meet #tyMod(B)})
     #'({A #{to m} B} {m}))
 $$
 
@@ -146,7 +161,7 @@ $$
     (: Gamma ; {#Delta_1} |- (elet {x} {e_1} {e_2}) {B} -| {#Delta_3}))
 $$
 
-容易看出, 在$#use(l, 0) = #error$的情况下, 加上所有类型都不会有$u=0$, 因为不能手写, 从而也不能从推导中得到, $u=0$这种情况其实只会用于变量确实用尽了的情况, 或者蕴含某种错误. 这样会丢掉idris2里用modality表示擦除的好处, 但这算是某种必要代价.
+容易看出, 在$#use(l, 0) = #error$的情况下, 加上所有类型都不会有$u=0$, 因为不能手写, 从而也不能从推导中得到, $u=0$这种情况其实只会用于变量确实用尽了的情况, 或者蕴含某种错误. 这样会丢掉idris2里用模态表示擦除的好处, 但这算是某种必要代价.
 
 elim作为分支原语要处理分支结束之后的用量合并:
 
@@ -200,8 +215,8 @@ $$
 这里的谓词Capture的定义就是单纯的约束切分出来的用量:
 
 $$
-#Capture(m, #Delta_1, #Delta_{cap}, #Delta_{keep}) = #forall y#in#Delta_1, \\
-    #Delta_1(y) = #Delta_{cap}(y) #cdot m + #Delta_{keep}(y)
+#Capture(m, #Delta_1, #Delta_{cap}, #Delta_{keep}) = #forall y #in #Delta_1,
+  #Delta_1(y) = #Delta_{cap}(y) #cdot m + #Delta_{keep}(y)
 $$
 
 即, 切分出来的所有用量必须等于原始的用量, 而cap部分由于捕获的函数有$m$的用量, 所以乘$m$才是总用量, 这里模态的加法和乘法就是逐点按整数规则运算. 对于没有标注的部分, 这里约定用量默认在$#Delta_{cap}$里取得使$e$里的使用合法, i.e. 取所有路径的和的最小值, 虽然这一约定未必会用到. 这里也同时约定不管出于什么情况, 闭包里用过的变量就算是其捕获, 不论实际捕获了何种用量: 考虑`(absurd (some-bot)) (use y)`这样的代码, `y`捕获到的用量完全可以就是0.
@@ -218,7 +233,7 @@ $$
 
 fix的部分和lam基本一致, 区别在于函数的上界固定是$#omega$, 毕竟这个函数是用前件里的$e$拼出来的, 而且是前件里的$f$, 在调用时天然会被调用者用一次, 然后出现在参数里一次, 因此必须有$#omega$的上界. 而规则里$f$下界是0也很显然: 下界的义务最多是1, 而调用时已经使用过了, 所以必然是0.
 
-### 区域和引用
+### 区域
 
 irinquia里没有特别的区域开始标记: let和elim之类的构造本来就足够作为区域标记. 但是有些NLL里同款的经典问题, 必须能够提早结束区域才能解决:
 
@@ -243,9 +258,57 @@ irinquia里没有特别的区域开始标记: let和elim之类的构造本来就
 
 演算里这里给个提前结束区域的东西其实就可以解决问题. 具体实现上... 考虑到NLL的先例有一大堆麻烦, irinquia只是暴露了popRegion, 并没有做复杂的何时结束区域的推导. nll-3遇到的问题会更大一点, 直接解决需要更精细的生命周期管理, 按对象来源追踪. 这会引来更大的麻烦. 所以irinquia其实会使用另一套API, 在下面的行为世界里介绍.
 
-数学上, irinquia的区域系统也是一种模态, 带一个区域栈来管理.
+数学上, irinquia的区域系统也是一种模态, 上下文里会附加一个区域栈, i.e. $#Gamma; R #vdash e: A #dashv R'$, 用来记录区域的变化, 默认规则里写的区域变量不在任何区域栈里, 要在的话需要手动写出 --- 和上下文的规则一样. 几乎所有规则都不会动区域栈, 毕竟是词法区域, 不过需要兼容动区域栈的情况所以还是得费心写出来. 区域和用量模态在上下文的语法里确实不是很可分, 和函数箭头上的一样, 全靠变量名dwim.
 
-#{todo 写完}
+大部分规则基本长这样, 其他规则读者应该很容易补全:
+
+$$
+#(defrule {t-let}
+    (: Gamma ; {R_1} rho |- {e_1: A} -| {R_2})
+    (: Gamma {x: A} ; {R_2} |- {e_2: B} -| {R_3})
+    {#rho #not#in B}
+    ---
+    (: Gamma ; {R_1} |- (elet {x} {e_1} {e_2}) {B} -| {R_3 #setminus #rho}))
+#(defrule {t-elim}
+    (: Gamma ; {R_1} |-v {v: A + B} -| {R_2})
+    (: Gamma {x_1: A} ; {R_2} rho |- {e_1: C} -| {R_3})
+    (: Gamma {x_2: B} ; {R_2} rho |- {e_2: C} -| {R_4})
+    {#rho #not#in C}
+    ---
+    (: Gamma ; {R_1} |- (eelim {v} {x_1} {e_1} {x_2} {e_2}) {C} -| {(R_3 #meet R_4) #setminus #rho}))
+$$
+
+这里把两个部分的规则都列出来是因为引入新区域的时机不大一样. 不过解释成语法上带等号的需要立即计算所以会在等号后面的表达式计算时引入区域, 不带等号的会在引入变量时引入, 这样应该在时机上没有歧义了. 这里完整的规则还需要带用量模态, 不过补全这些部分很简单而且不会引入歧义.
+
+elim还是得为bot作出妥协: 可达的部分两边的区域栈必须一样, 少数情况不一样不会出事, 但这些情况总是可以在一边pop直到真的一样; 但是不可达的分支把区域弄成什么样都没问题, 所以还是得和用量一样考虑meet. 不过好事是区域栈比用量好处理得多, 毕竟区域栈只代表当前可以用什么, 而用量还要考虑以后的义务; 这样, 只要证明当前区域不可达, 那就只需要输出一个特殊的区域栈就行:
+
+$$
+#(defrule {t-absurd}
+    (: Gamma ; {R_1} |-v {v: #bot} -| {R_2})
+    ---
+    (: Gamma ; {R_1} |- {#absurd v: A} -| {R_#bot}))
+$$
+
+对应的, 相关运算这么定义:
+
+$$
+#(defcases #:op {R #meet R = R} {R_1 #meet R_2 = #error} {R #meet R_#bot = R}) \\
+R_#bot, #rho = R_#bot
+$$
+
+换言之, $R_#bot$是一个特殊的哑元, 不会被加入和移除区域的运算改变, 在meet里也是静默被吞掉. 而meet其实只是换皮的检查相等性而已.
+
+然后是popRegion, 在这样的设计下规则很简洁:
+
+$$
+#(defrule {t-popregion}
+    ---
+    (: Gamma ; {R} rho |- {#popRegion: #top} -| {R}))
+$$
+
+### 引用
+
+
 
 ## 行为世界: 签名和袋鼠
 
